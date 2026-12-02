@@ -1,0 +1,1207 @@
+"use client";
+
+import { Suspense, useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import Link from "next/link";
+import {
+  ArrowLeft,
+  ClipboardList,
+  Loader2,
+  CalendarDays,
+  UserRound,
+  CarFront,
+  Clock3,
+  MapPin,
+  FileText,
+  CheckCircle2,
+  XCircle,
+  Ban,
+  History,
+  Building2,
+  Gauge,
+  Truck,
+  Printer
+} from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+
+// =====================================================
+// TIPOS
+// =====================================================
+
+type EstadoOrden =
+  | "borrador"
+  | "pendiente"
+  | "aprobada"
+  | "rechazada"
+  | "anulada";
+
+type Orden = {
+  id: string;
+  numero_orden: number;
+  fecha: string;
+  unidad_administrativa: string;
+  cedula_conductor: string;
+  nombre_conductor: string;
+  puesto_conductor: string;
+  placa_vehiculo: string;
+  registro_vehiculo: string;
+  hora_salida: string;
+  hora_llegada: string | null;
+  kilometraje_salida: number;
+  kilometraje_llegada: number | null;
+  destino: string;
+  observaciones: string | null;
+  estado: EstadoOrden;
+  creado_por: string;
+  aprobado_por: string | null;
+  aprobado_at: string | null;
+  motivo_rechazo: string | null;
+  motivo_anulacion: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type RegistroHistorial = {
+  id: string;
+  usuario_id: string;
+  decision: string;
+  comentario: string | null;
+  created_at: string;
+  nombre_usuario: string;
+};
+
+type RespuestaDetalle = {
+  data: {
+    orden: Orden;
+    historial: RegistroHistorial[];
+  };
+};
+
+// =====================================================
+// CONFIGURACIÓN DE ESTADOS
+// =====================================================
+
+const aparienciaEstado: Record<
+  EstadoOrden,
+  { etiqueta: string; clases: string; icono: typeof Clock3 }
+> = {
+  borrador: {
+    etiqueta: "Borrador",
+    clases: "bg-slate-100 text-slate-700",
+    icono: FileText,
+  },
+  pendiente: {
+    etiqueta: "Pendiente de aprobación",
+    clases: "bg-amber-50 text-amber-700",
+    icono: Clock3,
+  },
+  aprobada: {
+    etiqueta: "Aprobada",
+    clases: "bg-emerald-50 text-emerald-700",
+    icono: CheckCircle2,
+  },
+  rechazada: {
+    etiqueta: "Rechazada",
+    clases: "bg-red-50 text-red-700",
+    icono: XCircle,
+  },
+  anulada: {
+    etiqueta: "Anulada",
+    clases: "bg-slate-200 text-slate-600",
+    icono: Ban,
+  },
+};
+
+// =====================================================
+// FUNCIONES DE FORMATO
+// =====================================================
+
+function formatoFecha(fecha: string) {
+  if (!fecha) return "—";
+
+  const [anio, mes, dia] = fecha.split("-");
+
+  if (!anio || !mes || !dia) return fecha;
+
+  return `${dia}/${mes}/${anio}`;
+}
+
+function formatoFechaHora(fecha: string) {
+  if (!fecha) return "—";
+
+  return new Date(fecha).toLocaleString("es-EC", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
+function formatoHora(hora: string | null) {
+  return hora ? hora.slice(0, 5) : "No registrada";
+}
+
+function formatoKilometraje(valor: number | null) {
+  if (valor === null) return "No registrado";
+
+  return new Intl.NumberFormat("es-EC", {
+    maximumFractionDigits: 2,
+  }).format(valor) + " km";
+}
+
+function obtenerSiglas(nombre: string) {
+  const partes = nombre.trim().split(/\s+/);
+
+  if (partes.length === 0 || !partes[0]) return "";
+
+  const primera = partes[0][0];
+  const ultima = partes.length > 1 ? partes[partes.length - 1][0] : "";
+
+  return `${primera}${ultima}`.toUpperCase();
+}
+
+function FormatoOrdenImpresion({
+  orden,
+  esCopia = false,
+}: {
+  orden: Orden;
+  esCopia?: boolean;
+}) {
+  return (
+    <div className={`copia-orden ${esCopia ? "copia-secundaria" : ""}`}>
+      <table className="tabla-orden">
+        <tbody>
+          <tr>
+            <th colSpan={7} className="encabezado-institucional">
+              MINISTERIO DE INFRAESTRUCTURA Y TECNOLOGIA
+            </th>
+            <td rowSpan={3} className="siglas-conductor">
+              {obtenerSiglas(orden.nombre_conductor)}
+            </td>
+          </tr>
+
+          <tr>
+            <th colSpan={7} className="titulo-orden">
+              ORDEN DE MOVILIZACIÓN
+            </th>
+          </tr>
+
+          <tr>
+            <td className="celda-label">FECHA</td>
+            <td colSpan={3} className="celda-centrada">
+              {formatoFecha(orden.fecha)}
+            </td>
+            <td colSpan={3} className="celda-centrada">
+              {orden.numero_orden}
+            </td>
+          </tr>
+
+          <tr>
+            <td className="celda-label">UNIDAD ADMINISTRATIVA</td>
+            <td colSpan={7}>
+              {orden.unidad_administrativa}
+            </td>
+          </tr>
+
+          <tr>
+            <td className="celda-label">VEHICULO No.</td>
+            <td colSpan={2} className="celda-centrada">
+              {orden.placa_vehiculo}
+            </td>
+            <td className="celda-label">NOMBRE DEL CONDUCTOR</td>
+            <td colSpan={4} className="celda-centrada">
+              {orden.nombre_conductor}
+            </td>
+          </tr>
+
+          <tr>
+            <td className="celda-label">REGISTRO No.</td>
+            <td colSpan={7} className="celda-centrada">
+              {orden.registro_vehiculo}
+            </td>
+          </tr>
+
+          <tr>
+            <th colSpan={2}>HORA</th>
+            <th colSpan={2}>KILOMETRAJE</th>
+            <th rowSpan={2} colSpan={2}>DESTINO</th>
+            <th rowSpan={2} colSpan={2}>OBSERVACIONES</th>
+          </tr>
+
+          <tr>
+            <th>SALIDA</th>
+            <th>LLEGADA</th>
+            <th>SALIDA</th>
+            <th>LLEGADA</th>
+          </tr>
+
+          <tr className="fila-datos">
+            <td>{formatoHora(orden.hora_salida)}</td>
+            <td>{orden.hora_llegada ? formatoHora(orden.hora_llegada) : ""}</td>
+            <td>{orden.kilometraje_salida ?? ""}</td>
+            <td>{orden.kilometraje_llegada ?? ""}</td>
+            <td colSpan={2}>{orden.destino}</td>
+            <td colSpan={2}>{orden.observaciones || ""}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div className="firmas-orden">
+        <div>
+          SOLICITADO POR EL<br />
+          CONDUCTOR
+        </div>
+
+        <div>
+          FUNCIONARIO RESPONSABLE
+        </div>
+      </div>
+
+      {esCopia && (
+        <div className="marca-copia">
+          C O P I A
+        </div>
+      )}
+    </div>
+  );
+}
+
+// =====================================================
+// COMPONENTE PRINCIPAL
+// =====================================================
+
+function DetalleOrdenContenido() {
+  const params = useParams<{ id: string }>();
+  const ordenId = params.id;
+
+  const [orden, setOrden] = useState<Orden | null>(null);
+  const [historial, setHistorial] = useState<RegistroHistorial[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState("");
+  const [rolUsuario, setRolUsuario] = useState("");
+  const [procesandoAccion, setProcesandoAccion] = useState(false);
+  const [motivoRechazo, setMotivoRechazo] = useState("");
+  const [comentarioAprobacion, setComentarioAprobacion] = useState("");
+  const [errorAccion, setErrorAccion] = useState("");
+  const [mensajeAccion, setMensajeAccion] = useState("");
+
+  useEffect(() => {
+    let cancelado = false;
+
+    async function cargarDetalle() {
+      try {
+        setCargando(true);
+        setError("");
+
+        const respuesta = await fetch(
+          `/api/ordenes/${ordenId}`,
+          { cache: "no-store" }
+        );
+
+        const resultado = await respuesta.json();
+
+        if (!respuesta.ok) {
+          throw new Error(
+            resultado.error || "No se pudo consultar la orden."
+          );
+        }
+
+        const datos = resultado as RespuestaDetalle;
+
+        if (!datos.data?.orden) {
+          throw new Error("No se encontró la información de la orden.");
+        }
+
+        const supabase = createClient();
+
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+
+        if (user) {
+          const { data: perfil } = await supabase
+            .from("profiles")
+            .select("rol, activo")
+            .eq("id", user.id)
+            .maybeSingle();
+
+          if (perfil?.activo && !cancelado) {
+            setRolUsuario(perfil.rol);
+          }
+        }
+
+        if (!cancelado) {
+          setOrden(datos.data.orden);
+          setHistorial(datos.data.historial ?? []);
+        }
+      } catch (err) {
+        if (!cancelado) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Ocurrió un error al consultar la orden."
+          );
+        }
+      } finally {
+        if (!cancelado) {
+          setCargando(false);
+        }
+      }
+    }
+
+    if (ordenId) {
+      cargarDetalle();
+    }
+
+    return () => {
+      cancelado = true;
+    };
+  }, [ordenId]);
+
+  async function manejarDecision(accion: "aprobar" | "rechazar") {
+    setErrorAccion("");
+    setMensajeAccion("");
+
+    if (accion === "rechazar" && motivoRechazo.trim().length < 3) {
+      setErrorAccion(
+        "Debes ingresar un motivo de rechazo de al menos 3 caracteres."
+      );
+      return;
+    }
+
+    try {
+      setProcesandoAccion(true);
+
+      const respuesta = await fetch(`/api/ordenes/${ordenId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(
+          accion === "aprobar"
+            ? {
+                accion: "aprobar",
+                comentario: comentarioAprobacion.trim() || null,
+              }
+            : {
+                accion: "rechazar",
+                motivo: motivoRechazo.trim(),
+              }
+        ),
+      });
+
+      const resultado = await respuesta.json();
+
+      if (!respuesta.ok) {
+        throw new Error(
+          resultado.error || "No se pudo procesar la decisión."
+        );
+      }
+
+      const respuestaDetalle = await fetch(
+        `/api/ordenes/${ordenId}`,
+        { cache: "no-store" }
+      );
+
+      const datosDetalle = await respuestaDetalle.json();
+
+      if (!respuestaDetalle.ok || !datosDetalle.data?.orden) {
+        throw new Error(
+          "La decisión se procesó, pero no se pudo actualizar la información."
+        );
+      }
+
+      setOrden(datosDetalle.data.orden);
+      setHistorial(datosDetalle.data.historial ?? []);
+
+      setMotivoRechazo("");
+      setComentarioAprobacion("");
+
+      setMensajeAccion(
+        accion === "aprobar"
+          ? "La orden se aprobó correctamente."
+          : "La orden se rechazó correctamente."
+      );
+    } catch (err) {
+      setErrorAccion(
+        err instanceof Error
+          ? err.message
+          : "Ocurrió un error al procesar la decisión."
+      );
+    } finally {
+      setProcesandoAccion(false);
+    }
+  }
+
+  async function manejarEnvio() {
+    setErrorAccion("");
+    setMensajeAccion("");
+
+    try {
+      setProcesandoAccion(true);
+
+      const respuesta = await fetch(`/api/ordenes/${ordenId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          accion: "enviar",
+        }),
+      });
+
+      const resultado = await respuesta.json();
+
+      if (!respuesta.ok) {
+        throw new Error(
+          resultado.error || "No se pudo enviar la orden para aprobación."
+        );
+      }
+
+      const respuestaDetalle = await fetch(
+        `/api/ordenes/${ordenId}`,
+        { cache: "no-store" }
+      );
+
+      const datosDetalle = await respuestaDetalle.json();
+
+      if (!respuestaDetalle.ok || !datosDetalle.data?.orden) {
+        throw new Error(
+          "La orden se envió, pero no se pudo actualizar su información."
+        );
+      }
+
+      setOrden(datosDetalle.data.orden);
+      setHistorial(datosDetalle.data.historial ?? []);
+
+      setMensajeAccion("La orden se envió para aprobación correctamente.");
+    } catch (err) {
+      setErrorAccion(
+        err instanceof Error
+          ? err.message
+          : "Ocurrió un error al enviar la orden."
+      );
+    } finally {
+      setProcesandoAccion(false);
+    }
+  }
+
+  if (cargando) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="flex items-center gap-3 text-slate-500">
+          <Loader2 size={24} className="animate-spin text-teal-700" />
+          Consultando información de la orden...
+        </div>
+      </div>
+    );
+  }
+
+  if (error || !orden) {
+    return (
+      <div className="min-h-screen bg-slate-50 p-6">
+        <div className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-600">
+            <XCircle size={25} />
+          </div>
+
+          <h1 className="text-xl font-bold text-slate-900">
+            No se puede consultar la orden
+          </h1>
+
+          <p className="mt-3 text-sm text-red-700">
+            {error || "No se encontró la orden solicitada."}
+          </p>
+
+          <Link
+            href="/ordenes"
+            className="mt-6 inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-teal-800"
+          >
+            <ArrowLeft size={17} />
+            Volver a órdenes
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const estado = aparienciaEstado[orden.estado];
+  const IconoEstado = estado.icono;
+
+  return (
+    <>
+      <style>{`
+        @page {
+          size: A4 portrait;
+          margin: 8mm;
+        }
+
+        @media print {
+          body {
+            margin: 0 !important;
+            padding: 0 !important;
+            background: white !important;
+          }
+
+          .orden-print {
+            display: flex !important;
+            flex-direction: column;
+            justify-content: space-between;
+            width: 100%;
+            height: 281mm;
+            color: black;
+            font-family: Arial, sans-serif;
+          }
+
+          .copia-orden {
+            position: relative;
+            height: 132mm;
+            width: 100%;
+            break-inside: avoid;
+            page-break-inside: avoid;
+          }
+
+          .tabla-orden {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            font-size: 8pt;
+          }
+
+          .tabla-orden th,
+          .tabla-orden td {
+            border: 1px solid black;
+            padding: 4px 3px;
+            text-align: center;
+            vertical-align: middle;
+            overflow-wrap: anywhere;
+          }
+
+          .tabla-orden th {
+            font-weight: bold;
+          }
+
+          .encabezado-institucional {
+            font-size: 11pt;
+            height: 9mm;
+          }
+
+          .titulo-orden {
+            font-size: 10pt;
+            height: 8mm;
+          }
+
+          .siglas-conductor {
+            font-size: 25pt;
+            font-weight: normal;
+            width: 19%;
+          }
+
+          .celda-label {
+            font-weight: bold;
+            font-size: 7.5pt;
+          }
+
+          .celda-centrada {
+            text-align: center;
+          }
+
+          .fila-datos {
+            height: 22mm;
+          }
+
+          .firmas-orden {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 22mm;
+            padding: 0 8mm;
+            font-size: 8pt;
+            font-weight: bold;
+            text-align: center;
+          }
+
+          .marca-copia {
+            position: absolute;
+            bottom: 0;
+            left: 35%;
+            color: #bdbdbd;
+            font-size: 28pt;
+            letter-spacing: 8px;
+            font-weight: normal;
+            z-index: -1;
+          }
+
+          .print\\:hidden {
+            display: none !important;
+          }
+        }
+      `}</style>
+
+      <div className="orden-print hidden print:block">
+        <FormatoOrdenImpresion orden={orden} />
+        <FormatoOrdenImpresion orden={orden} esCopia />
+      </div>
+
+      <div className="min-h-screen bg-slate-50 p-4 md:p-8 print:hidden">
+        <div className="mx-auto max-w-6xl space-y-6">
+
+          {/* ENCABEZADO */}
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <Link
+                href="/ordenes"
+                className="mb-3 inline-flex items-center gap-2 text-sm font-medium text-slate-500 transition hover:text-teal-700"
+              >
+                <ArrowLeft size={17} />
+                Volver a órdenes
+              </Link>
+
+              <div className="flex items-center gap-3">
+                <span className="rounded-xl bg-teal-100 p-2 text-teal-700">
+                  <ClipboardList size={25} />
+                </span>
+
+                <div>
+                  <h1 className="text-2xl font-bold text-slate-900">
+                    Detalle de orden
+                  </h1>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Orden institucional N.º {orden.numero_orden}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <span
+                className={`inline-flex w-fit items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold ${estado.clases}`}
+              >
+                <IconoEstado size={16} />
+                {estado.etiqueta}
+              </span>
+
+              {orden.estado === "aprobada" && (
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex w-fit items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800"
+                >
+                  <Printer size={18} />
+                  Generar PDF
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* INFORMACIÓN DEL ESTADO */}
+          {orden.estado === "rechazada" && orden.motivo_rechazo && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-5">
+              <div className="flex items-center gap-2 text-red-800">
+                <XCircle size={19} />
+                <h2 className="font-semibold">Motivo del rechazo</h2>
+              </div>
+              <p className="mt-2 text-sm text-red-700">
+                {orden.motivo_rechazo}
+              </p>
+            </div>
+          )}
+
+          {orden.estado === "anulada" && orden.motivo_anulacion && (
+            <div className="rounded-xl border border-slate-300 bg-slate-100 p-5">
+              <div className="flex items-center gap-2 text-slate-800">
+                <Ban size={19} />
+                <h2 className="font-semibold">Motivo de anulación</h2>
+              </div>
+              <p className="mt-2 text-sm text-slate-700">
+                {orden.motivo_anulacion}
+              </p>
+            </div>
+          )}
+
+          {/* ACCIÓN PARA ENVIAR A APROBACIÓN */}
+          {orden.estado === "borrador" &&
+            (rolUsuario === "operador" ||
+              rolUsuario === "administrador") && (
+              <section className="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm md:p-7">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="font-semibold text-slate-900">
+                      Enviar orden para aprobación
+                    </h2>
+
+                    <p className="mt-1 text-sm text-slate-500">
+                      Verifica los datos de la orden antes de enviarla al
+                      responsable de aprobación.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={manejarEnvio}
+                    disabled={procesandoAccion}
+                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {procesandoAccion ? (
+                      <Loader2 size={18} className="animate-spin" />
+                    ) : (
+                      <CheckCircle2 size={18} />
+                    )}
+
+                    Enviar a aprobación
+                  </button>
+                </div>
+
+                {errorAccion && (
+                  <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                    {errorAccion}
+                  </div>
+                )}
+
+                {mensajeAccion && (
+                  <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
+                    {mensajeAccion}
+                  </div>
+                )}
+              </section>
+            )}
+
+          {/* INFORMACIÓN GENERAL */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:p-7">
+            <div className="mb-6 flex items-center gap-3 border-b border-slate-100 pb-4">
+              <CalendarDays size={21} className="text-teal-700" />
+              <div>
+                <h2 className="font-semibold text-slate-900">
+                  Información general
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Datos administrativos de la orden
+                </p>
+              </div>
+            </div>
+
+            <div className="grid gap-6 sm:grid-cols-2">
+              <div>
+                <p className="text-xs font-medium uppercase text-slate-400">
+                  Número de orden
+                </p>
+                <p className="mt-1 text-lg font-bold text-slate-900">
+                  N.º {orden.numero_orden}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium uppercase text-slate-400">
+                  Fecha
+                </p>
+                <p className="mt-1 font-semibold text-slate-800">
+                  {formatoFecha(orden.fecha)}
+                </p>
+              </div>
+
+              <div className="sm:col-span-2">
+                <p className="text-xs font-medium uppercase text-slate-400">
+                  Unidad administrativa
+                </p>
+                <p className="mt-1 flex items-center gap-2 font-semibold text-slate-800">
+                  <Building2 size={17} className="text-slate-400" />
+                  {orden.unidad_administrativa}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* CONDUCTOR Y VEHÍCULO */}
+          <div className="grid gap-6 lg:grid-cols-2">
+
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:p-7">
+              <div className="mb-6 flex items-center gap-3 border-b border-slate-100 pb-4">
+                <UserRound size={21} className="text-teal-700" />
+                <div>
+                  <h2 className="font-semibold text-slate-900">
+                    Información del conductor
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Datos registrados en la orden
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <div>
+                  <p className="text-xs font-medium uppercase text-slate-400">
+                    Nombre completo
+                  </p>
+                  <p className="mt-1 font-semibold text-slate-800">
+                    {orden.nombre_conductor}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium uppercase text-slate-400">
+                    Cédula
+                  </p>
+                  <p className="mt-1 text-slate-700">
+                    {orden.cedula_conductor}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium uppercase text-slate-400">
+                    Cargo
+                  </p>
+                  <p className="mt-1 text-slate-700">
+                    {orden.puesto_conductor}
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:p-7">
+              <div className="mb-6 flex items-center gap-3 border-b border-slate-100 pb-4">
+                <CarFront size={21} className="text-teal-700" />
+                <div>
+                  <h2 className="font-semibold text-slate-900">
+                    Información del vehículo
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Datos registrados en la orden
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <div>
+                  <p className="text-xs font-medium uppercase text-slate-400">
+                    Placa
+                  </p>
+                  <p className="mt-1 text-lg font-bold text-slate-900">
+                    {orden.placa_vehiculo}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium uppercase text-slate-400">
+                    Registro
+                  </p>
+                  <p className="mt-1 text-slate-700">
+                    {orden.registro_vehiculo}
+                  </p>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          {/* DATOS DE MOVILIZACIÓN */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:p-7">
+            <div className="mb-6 flex items-center gap-3 border-b border-slate-100 pb-4">
+              <Truck size={21} className="text-teal-700" />
+              <div>
+                <h2 className="font-semibold text-slate-900">
+                  Datos de movilización
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Información del recorrido
+                </p>
+              </div>
+            </div>
+
+            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <p className="text-xs font-medium uppercase text-slate-400">
+                  Hora de salida
+                </p>
+                <p className="mt-1 flex items-center gap-2 font-semibold text-slate-800">
+                  <Clock3 size={16} className="text-slate-400" />
+                  {formatoHora(orden.hora_salida)}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium uppercase text-slate-400">
+                  Hora de llegada
+                </p>
+                <p className="mt-1 flex items-center gap-2 font-semibold text-slate-800">
+                  <Clock3 size={16} className="text-slate-400" />
+                  {formatoHora(orden.hora_llegada)}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium uppercase text-slate-400">
+                  Kilometraje de salida
+                </p>
+                <p className="mt-1 flex items-center gap-2 font-semibold text-slate-800">
+                  <Gauge size={16} className="text-slate-400" />
+                  {formatoKilometraje(orden.kilometraje_salida)}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium uppercase text-slate-400">
+                  Kilometraje de llegada
+                </p>
+                <p className="mt-1 flex items-center gap-2 font-semibold text-slate-800">
+                  <Gauge size={16} className="text-slate-400" />
+                  {formatoKilometraje(orden.kilometraje_llegada)}
+                </p>
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-4">
+                <p className="text-xs font-medium uppercase text-slate-400">
+                  Destino
+                </p>
+                <p className="mt-1 flex items-start gap-2 font-semibold text-slate-800">
+                  <MapPin size={18} className="mt-0.5 shrink-0 text-teal-700" />
+                  {orden.destino}
+                </p>
+              </div>
+
+              {orden.observaciones && (
+                <div className="sm:col-span-2 lg:col-span-4">
+                  <p className="text-xs font-medium uppercase text-slate-400">
+                    Observaciones
+                  </p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">
+                    {orden.observaciones}
+                  </p>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* ACCIONES DE APROBACIÓN */}
+          {orden.estado === "pendiente" &&
+            (rolUsuario === "aprobador" ||
+              rolUsuario === "administrador") && (
+              <section className="rounded-2xl border border-teal-200 bg-white p-5 shadow-sm md:p-7">
+                <div className="mb-5 flex items-center gap-3 border-b border-slate-100 pb-4">
+                  <CheckCircle2 size={22} className="text-teal-700" />
+
+                  <div>
+                    <h2 className="font-semibold text-slate-900">
+                      Decisión de aprobación
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Revisa la información antes de tomar una decisión.
+                    </p>
+                  </div>
+                </div>
+
+                {errorAccion && (
+                  <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                    {errorAccion}
+                  </div>
+                )}
+
+                {mensajeAccion && (
+                  <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
+                    {mensajeAccion}
+                  </div>
+                )}
+
+                <div className="space-y-4">
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-slate-700">
+                      Comentario de aprobación (opcional)
+                    </label>
+
+                    <textarea
+                      value={comentarioAprobacion}
+                      onChange={(e) =>
+                        setComentarioAprobacion(e.target.value)
+                      }
+                      maxLength={1000}
+                      rows={3}
+                      placeholder="Escribe un comentario si lo consideras necesario..."
+                      className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => manejarDecision("aprobar")}
+                    disabled={procesandoAccion}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {procesandoAccion ? (
+                      <Loader2 size={18} className="animate-spin" />
+                    ) : (
+                      <CheckCircle2 size={18} />
+                    )}
+
+                    Aprobar orden
+                  </button>
+
+                  <div className="border-t border-slate-100 pt-4">
+                    <label className="mb-2 block text-sm font-medium text-slate-700">
+                      Motivo del rechazo *
+                    </label>
+
+                    <textarea
+                      value={motivoRechazo}
+                      onChange={(e) => setMotivoRechazo(e.target.value)}
+                      maxLength={1000}
+                      rows={3}
+                      placeholder="Explica por qué se rechaza esta orden..."
+                      className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:border-red-500 focus:ring-2 focus:ring-red-100"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => manejarDecision("rechazar")}
+                      disabled={procesandoAccion}
+                      className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-red-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {procesandoAccion ? (
+                        <Loader2 size={18} className="animate-spin" />
+                      ) : (
+                        <XCircle size={18} />
+                      )}
+
+                      Rechazar orden
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+
+          {/* HISTORIAL */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:p-7">
+            <div className="mb-6 flex items-center gap-3 border-b border-slate-100 pb-4">
+              <History size={21} className="text-teal-700" />
+              <div>
+                <h2 className="font-semibold text-slate-900">
+                  Historial de la orden
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Registro de movimientos y decisiones
+                </p>
+              </div>
+            </div>
+
+            {historial.length === 0 ? (
+              <div className="py-8 text-center">
+                <History size={30} className="mx-auto text-slate-300" />
+                <p className="mt-2 text-sm text-slate-500">
+                  Esta orden todavía no tiene movimientos registrados.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {historial.map((registro) => (
+                  <div
+                    key={registro.id}
+                    className="flex gap-4"
+                  >
+                    <div className="mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-50 text-teal-700">
+                      <History size={17} />
+                    </div>
+
+                    <div className="min-w-0 flex-1 border-b border-slate-100 pb-5 last:border-0">
+                      <p className="font-semibold text-slate-800">
+                        {registro.decision === "enviada"
+                          ? "Orden enviada para aprobación"
+                          : registro.decision === "reenviada"
+                            ? "Orden reenviada para aprobación"
+                            : registro.decision === "aprobada"
+                              ? "Orden aprobada"
+                              : registro.decision === "rechazada"
+                                ? "Orden rechazada"
+                                : registro.decision}
+                      </p>
+
+                      <p className="mt-1 text-sm text-slate-600">
+                        Responsable: {registro.nombre_usuario}
+                      </p>
+
+                      <p className="mt-1 text-xs text-slate-400">
+                        {formatoFechaHora(registro.created_at)}
+                      </p>
+
+                      {registro.comentario && (
+                        <div className="mt-3 rounded-lg bg-slate-50 p-3">
+                          <p className="text-xs font-medium text-slate-500">
+                            Comentario
+                          </p>
+                          <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">
+                            {registro.comentario}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* FECHAS DE REGISTRO */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:p-7">
+            <h2 className="mb-4 font-semibold text-slate-900">
+              Información del registro
+            </h2>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <p className="text-xs font-medium uppercase text-slate-400">
+                  Fecha de creación
+                </p>
+                <p className="mt-1 text-sm text-slate-700">
+                  {formatoFechaHora(orden.created_at)}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium uppercase text-slate-400">
+                  Última actualización
+                </p>
+                <p className="mt-1 text-sm text-slate-700">
+                  {formatoFechaHora(orden.updated_at)}
+                </p>
+              </div>
+
+              {orden.aprobado_at && (
+                <div>
+                  <p className="text-xs font-medium uppercase text-slate-400">
+                    Fecha de aprobación
+                  </p>
+                  <p className="mt-1 text-sm text-emerald-700">
+                    {formatoFechaHora(orden.aprobado_at)}
+                  </p>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* ACCIONES */}
+          <div className="flex justify-end">
+            <Link
+              href="/ordenes"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-6 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
+            >
+              <ArrowLeft size={17} />
+              Volver al listado
+            </Link>
+          </div>
+
+        </div>
+      </div>
+    </>
+  );
+}
+
+// =====================================================
+// PÁGINA CON SUSPENSE PARA NEXT.JS
+// =====================================================
+
+export default function DetalleOrdenPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-slate-50">
+          <Loader2 size={32} className="animate-spin text-teal-700" />
+        </div>
+      }
+    >
+      <DetalleOrdenContenido />
+    </Suspense>
+  );
+}
