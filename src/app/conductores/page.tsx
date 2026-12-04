@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { createClient } from "@/lib/supabase/client";
 import {
   ArrowLeft,
   Users,
@@ -41,6 +43,9 @@ type DatosFormulario = {
 };
 
 export default function ConductoresPage() {
+  const router = useRouter();
+  const [verificandoAcceso, setVerificandoAcceso] = useState(true);
+
   const [conductores, setConductores] = useState<Conductor[]>([]);
   const [busqueda, setBusqueda] = useState("");
   const [cargando, setCargando] = useState(true);
@@ -96,8 +101,42 @@ export default function ConductoresPage() {
   };
 
   useEffect(() => {
-    void cargarConductores();
-  }, []);
+    async function verificarAcceso() {
+      const supabase = createClient();
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        router.replace("/login");
+        return;
+      }
+
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("rol, activo")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (profileError || !profile || !profile.activo) {
+        await supabase.auth.signOut();
+        router.replace("/login");
+        return;
+      }
+
+      if (profile.rol !== "administrador") {
+        router.replace("/");
+        return;
+      }
+
+      setVerificandoAcceso(false);
+      await cargarConductores();
+    }
+
+    void verificarAcceso();
+  }, [router]);
 
   const conductoresFiltrados = conductores.filter((conductor) => {
     const termino = busqueda.toLowerCase();
@@ -307,6 +346,19 @@ export default function ConductoresPage() {
       setCambiandoEstado(null);
     }
   };
+
+  if (verificandoAcceso) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-teal-600 border-t-transparent" />
+          <p className="text-sm font-medium text-slate-500">
+            Verificando permisos...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-slate-50 p-6 md:p-8">

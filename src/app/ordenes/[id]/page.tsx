@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -20,7 +20,7 @@ import {
   Building2,
   Gauge,
   Truck,
-  Printer
+  Printer,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -142,9 +142,11 @@ function formatoHora(hora: string | null) {
 function formatoKilometraje(valor: number | null) {
   if (valor === null) return "No registrado";
 
-  return new Intl.NumberFormat("es-EC", {
-    maximumFractionDigits: 2,
-  }).format(valor) + " km";
+  return (
+    new Intl.NumberFormat("es-EC", {
+      maximumFractionDigits: 2,
+    }).format(valor) + " km"
+  );
 }
 
 function obtenerSiglas(nombre: string) {
@@ -196,9 +198,7 @@ function FormatoOrdenImpresion({
 
           <tr>
             <td className="celda-label">UNIDAD ADMINISTRATIVA</td>
-            <td colSpan={7}>
-              {orden.unidad_administrativa}
-            </td>
+            <td colSpan={7}>{orden.unidad_administrativa}</td>
           </tr>
 
           <tr>
@@ -222,8 +222,12 @@ function FormatoOrdenImpresion({
           <tr>
             <th colSpan={2}>HORA</th>
             <th colSpan={2}>KILOMETRAJE</th>
-            <th rowSpan={2} colSpan={2}>DESTINO</th>
-            <th rowSpan={2} colSpan={2}>OBSERVACIONES</th>
+            <th rowSpan={2} colSpan={2}>
+              DESTINO
+            </th>
+            <th rowSpan={2} colSpan={2}>
+              OBSERVACIONES
+            </th>
           </tr>
 
           <tr>
@@ -246,20 +250,15 @@ function FormatoOrdenImpresion({
 
       <div className="firmas-orden">
         <div>
-          SOLICITADO POR EL<br />
+          SOLICITADO POR EL
+          <br />
           CONDUCTOR
         </div>
 
-        <div>
-          FUNCIONARIO RESPONSABLE
-        </div>
+        <div>FUNCIONARIO RESPONSABLE</div>
       </div>
 
-      {esCopia && (
-        <div className="marca-copia">
-          C O P I A
-        </div>
-      )}
+      {esCopia && <div className="marca-copia">C O P I A</div>}
     </div>
   );
 }
@@ -270,6 +269,7 @@ function FormatoOrdenImpresion({
 
 function DetalleOrdenContenido() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const ordenId = params.id;
 
   const [orden, setOrden] = useState<Orden | null>(null);
@@ -291,10 +291,46 @@ function DetalleOrdenContenido() {
         setCargando(true);
         setError("");
 
-        const respuesta = await fetch(
-          `/api/ordenes/${ordenId}`,
-          { cache: "no-store" }
-        );
+        const supabase = createClient();
+
+        // Verificar sesión
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+
+        if (authError || !user) {
+          router.replace("/login");
+          return;
+        }
+
+        // Verificar perfil y estado del usuario
+        const { data: perfil, error: perfilError } = await supabase
+          .from("profiles")
+          .select("rol, activo")
+          .eq("id", user.id)
+          .maybeSingle();
+
+        if (perfilError || !perfil || !perfil.activo) {
+          await supabase.auth.signOut();
+          router.replace("/login");
+          return;
+        }
+
+        // Solo administrador y operador pueden acceder
+        if (perfil.rol !== "administrador" && perfil.rol !== "operador") {
+          router.replace("/");
+          return;
+        }
+
+        if (cancelado) return;
+
+        setRolUsuario(perfil.rol);
+
+        // Consultar el detalle después de validar el acceso
+        const respuesta = await fetch(`/api/ordenes/${ordenId}`, {
+          cache: "no-store",
+        });
 
         const resultado = await respuesta.json();
 
@@ -308,24 +344,6 @@ function DetalleOrdenContenido() {
 
         if (!datos.data?.orden) {
           throw new Error("No se encontró la información de la orden.");
-        }
-
-        const supabase = createClient();
-
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-
-        if (user) {
-          const { data: perfil } = await supabase
-            .from("profiles")
-            .select("rol, activo")
-            .eq("id", user.id)
-            .maybeSingle();
-
-          if (perfil?.activo && !cancelado) {
-            setRolUsuario(perfil.rol);
-          }
         }
 
         if (!cancelado) {
@@ -348,13 +366,13 @@ function DetalleOrdenContenido() {
     }
 
     if (ordenId) {
-      cargarDetalle();
+      void cargarDetalle();
     }
 
     return () => {
       cancelado = true;
     };
-  }, [ordenId]);
+  }, [ordenId, router]);
 
   async function manejarDecision(accion: "aprobar" | "rechazar") {
     setErrorAccion("");
@@ -396,10 +414,9 @@ function DetalleOrdenContenido() {
         );
       }
 
-      const respuestaDetalle = await fetch(
-        `/api/ordenes/${ordenId}`,
-        { cache: "no-store" }
-      );
+      const respuestaDetalle = await fetch(`/api/ordenes/${ordenId}`, {
+        cache: "no-store",
+      });
 
       const datosDetalle = await respuestaDetalle.json();
 
@@ -456,10 +473,9 @@ function DetalleOrdenContenido() {
         );
       }
 
-      const respuestaDetalle = await fetch(
-        `/api/ordenes/${ordenId}`,
-        { cache: "no-store" }
-      );
+      const respuestaDetalle = await fetch(`/api/ordenes/${ordenId}`, {
+        cache: "no-store",
+      });
 
       const datosDetalle = await respuestaDetalle.json();
 
@@ -642,7 +658,6 @@ function DetalleOrdenContenido() {
 
       <div className="min-h-screen bg-slate-50 p-4 md:p-8 print:hidden">
         <div className="mx-auto max-w-6xl space-y-6">
-
           {/* ENCABEZADO */}
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -718,8 +733,7 @@ function DetalleOrdenContenido() {
 
           {/* ACCIÓN PARA ENVIAR A APROBACIÓN */}
           {orden.estado === "borrador" &&
-            (rolUsuario === "operador" ||
-              rolUsuario === "administrador") && (
+            (rolUsuario === "operador" || rolUsuario === "administrador") && (
               <section className="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm md:p-7">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
@@ -744,7 +758,6 @@ function DetalleOrdenContenido() {
                     ) : (
                       <CheckCircle2 size={18} />
                     )}
-
                     Enviar a aprobación
                   </button>
                 </div>
@@ -810,7 +823,6 @@ function DetalleOrdenContenido() {
 
           {/* CONDUCTOR Y VEHÍCULO */}
           <div className="grid gap-6 lg:grid-cols-2">
-
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:p-7">
               <div className="mb-6 flex items-center gap-3 border-b border-slate-100 pb-4">
                 <UserRound size={21} className="text-teal-700" />
@@ -968,100 +980,94 @@ function DetalleOrdenContenido() {
           </section>
 
           {/* ACCIONES DE APROBACIÓN */}
-          {orden.estado === "pendiente" &&
-            (rolUsuario === "aprobador" ||
-              rolUsuario === "administrador") && (
-              <section className="rounded-2xl border border-teal-200 bg-white p-5 shadow-sm md:p-7">
-                <div className="mb-5 flex items-center gap-3 border-b border-slate-100 pb-4">
-                  <CheckCircle2 size={22} className="text-teal-700" />
+          {orden.estado === "pendiente" && rolUsuario === "administrador" && (
+            <section className="rounded-2xl border border-teal-200 bg-white p-5 shadow-sm md:p-7">
+              <div className="mb-5 flex items-center gap-3 border-b border-slate-100 pb-4">
+                <CheckCircle2 size={22} className="text-teal-700" />
 
-                  <div>
-                    <h2 className="font-semibold text-slate-900">
-                      Decisión de aprobación
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      Revisa la información antes de tomar una decisión.
-                    </p>
-                  </div>
+                <div>
+                  <h2 className="font-semibold text-slate-900">
+                    Decisión de aprobación
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Revisa la información antes de tomar una decisión.
+                  </p>
+                </div>
+              </div>
+
+              {errorAccion && (
+                <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                  {errorAccion}
+                </div>
+              )}
+
+              {mensajeAccion && (
+                <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
+                  {mensajeAccion}
+                </div>
+              )}
+
+              <div className="space-y-4">
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-slate-700">
+                    Comentario de aprobación (opcional)
+                  </label>
+
+                  <textarea
+                    value={comentarioAprobacion}
+                    onChange={(e) => setComentarioAprobacion(e.target.value)}
+                    maxLength={1000}
+                    rows={3}
+                    placeholder="Escribe un comentario si lo consideras necesario..."
+                    className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+                  />
                 </div>
 
-                {errorAccion && (
-                  <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-                    {errorAccion}
-                  </div>
-                )}
+                <button
+                  type="button"
+                  onClick={() => manejarDecision("aprobar")}
+                  disabled={procesandoAccion}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {procesandoAccion ? (
+                    <Loader2 size={18} className="animate-spin" />
+                  ) : (
+                    <CheckCircle2 size={18} />
+                  )}
+                  Aprobar orden
+                </button>
 
-                {mensajeAccion && (
-                  <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
-                    {mensajeAccion}
-                  </div>
-                )}
+                <div className="border-t border-slate-100 pt-4">
+                  <label className="mb-2 block text-sm font-medium text-slate-700">
+                    Motivo del rechazo *
+                  </label>
 
-                <div className="space-y-4">
-                  <div>
-                    <label className="mb-2 block text-sm font-medium text-slate-700">
-                      Comentario de aprobación (opcional)
-                    </label>
-
-                    <textarea
-                      value={comentarioAprobacion}
-                      onChange={(e) =>
-                        setComentarioAprobacion(e.target.value)
-                      }
-                      maxLength={1000}
-                      rows={3}
-                      placeholder="Escribe un comentario si lo consideras necesario..."
-                      className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
-                    />
-                  </div>
+                  <textarea
+                    value={motivoRechazo}
+                    onChange={(e) => setMotivoRechazo(e.target.value)}
+                    maxLength={1000}
+                    rows={3}
+                    placeholder="Explica por qué se rechaza esta orden..."
+                    className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:border-red-500 focus:ring-2 focus:ring-red-100"
+                  />
 
                   <button
                     type="button"
-                    onClick={() => manejarDecision("aprobar")}
+                    onClick={() => manejarDecision("rechazar")}
                     disabled={procesandoAccion}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-red-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {procesandoAccion ? (
                       <Loader2 size={18} className="animate-spin" />
                     ) : (
-                      <CheckCircle2 size={18} />
+                      <XCircle size={18} />
                     )}
-
-                    Aprobar orden
+                    Rechazar orden
                   </button>
-
-                  <div className="border-t border-slate-100 pt-4">
-                    <label className="mb-2 block text-sm font-medium text-slate-700">
-                      Motivo del rechazo *
-                    </label>
-
-                    <textarea
-                      value={motivoRechazo}
-                      onChange={(e) => setMotivoRechazo(e.target.value)}
-                      maxLength={1000}
-                      rows={3}
-                      placeholder="Explica por qué se rechaza esta orden..."
-                      className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:border-red-500 focus:ring-2 focus:ring-red-100"
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() => manejarDecision("rechazar")}
-                      disabled={procesandoAccion}
-                      className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-red-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {procesandoAccion ? (
-                        <Loader2 size={18} className="animate-spin" />
-                      ) : (
-                        <XCircle size={18} />
-                      )}
-
-                      Rechazar orden
-                    </button>
-                  </div>
                 </div>
-              </section>
-            )}
+              </div>
+            </section>
+          )}
 
           {/* HISTORIAL */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:p-7">
@@ -1087,10 +1093,7 @@ function DetalleOrdenContenido() {
             ) : (
               <div className="space-y-5">
                 {historial.map((registro) => (
-                  <div
-                    key={registro.id}
-                    className="flex gap-4"
-                  >
+                  <div key={registro.id} className="flex gap-4">
                     <div className="mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-50 text-teal-700">
                       <History size={17} />
                     </div>
@@ -1181,7 +1184,6 @@ function DetalleOrdenContenido() {
               Volver al listado
             </Link>
           </div>
-
         </div>
       </div>
     </>

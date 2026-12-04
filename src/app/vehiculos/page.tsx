@@ -1,8 +1,9 @@
-
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { createClient } from "@/lib/supabase/client";
 import {
   ArrowLeft,
   Plus,
@@ -23,6 +24,11 @@ type Vehiculo = {
   id: string;
   placa: string;
   registro: string;
+  anio_fabricacion: number | null;
+  modelo: string | null;
+  marca: string | null;
+  color: string | null;
+  vigencia_matricula: string | null;
   activo: boolean;
   created_at: string;
   updated_at: string;
@@ -31,14 +37,27 @@ type Vehiculo = {
 type FormularioVehiculo = {
   placa: string;
   registro: string;
+  anio_fabricacion: string;
+  modelo: string;
+  marca: string;
+  color: string;
+  vigencia_matricula: string;
 };
 
 const formularioInicial: FormularioVehiculo = {
   placa: "",
   registro: "",
+  anio_fabricacion: "",
+  modelo: "",
+  marca: "",
+  color: "",
+  vigencia_matricula: "",
 };
 
 export default function VehiculosPage() {
+  const router = useRouter();
+  const [verificandoAcceso, setVerificandoAcceso] = useState(true);
+
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
   const [busqueda, setBusqueda] = useState("");
   const [cargando, setCargando] = useState(true);
@@ -83,18 +102,57 @@ export default function VehiculosPage() {
   }, []);
 
   useEffect(() => {
-    void cargarVehiculos();
-  }, [cargarVehiculos]);
+    async function verificarAcceso() {
+      const supabase = createClient();
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        router.replace("/login");
+        return;
+      }
+
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("rol, activo")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (profileError || !profile || !profile.activo) {
+        await supabase.auth.signOut();
+        router.replace("/login");
+        return;
+      }
+
+      if (profile.rol !== "administrador") {
+        router.replace("/");
+        return;
+      }
+
+      setVerificandoAcceso(false);
+      await cargarVehiculos();
+    }
+
+    void verificarAcceso();
+  }, [router, cargarVehiculos]);
 
   const vehiculosFiltrados = useMemo(() => {
     const termino = busqueda.toLowerCase().trim();
 
     if (!termino) return vehiculos;
 
-    return vehiculos.filter(
-      (vehiculo) =>
-        vehiculo.placa.toLowerCase().includes(termino) ||
-        vehiculo.registro.toLowerCase().includes(termino)
+    return vehiculos.filter((vehiculo) =>
+      [
+        vehiculo.placa,
+        vehiculo.registro,
+        vehiculo.marca || "",
+        vehiculo.modelo || "",
+        vehiculo.color || "",
+        vehiculo.anio_fabricacion?.toString() || "",
+      ].some((valor) => valor.toLowerCase().includes(termino))
     );
   }, [vehiculos, busqueda]);
 
@@ -115,6 +173,11 @@ export default function VehiculosPage() {
     setFormulario({
       placa: vehiculo.placa,
       registro: vehiculo.registro,
+      anio_fabricacion: vehiculo.anio_fabricacion?.toString() || "",
+      modelo: vehiculo.modelo || "",
+      marca: vehiculo.marca || "",
+      color: vehiculo.color || "",
+      vigencia_matricula: vehiculo.vigencia_matricula || "",
     });
     setError("");
     setMensaje("");
@@ -137,6 +200,11 @@ export default function VehiculosPage() {
 
     const placa = formulario.placa.trim().toUpperCase();
     const registro = formulario.registro.trim();
+    const anioFabricacion = formulario.anio_fabricacion.trim();
+    const modelo = formulario.modelo.trim();
+    const marca = formulario.marca.trim();
+    const color = formulario.color.trim();
+    const vigenciaMatricula = formulario.vigencia_matricula;
 
     if (placa.length < 3 || placa.length > 15) {
       setError("La placa debe tener entre 3 y 15 caracteres.");
@@ -146,6 +214,19 @@ export default function VehiculosPage() {
     if (registro.length < 1 || registro.length > 20) {
       setError("El registro debe tener entre 1 y 20 caracteres.");
       return;
+    }
+
+    if (anioFabricacion) {
+      const anio = Number(anioFabricacion);
+
+      if (
+        !Number.isInteger(anio) ||
+        anio < 1900 ||
+        anio > new Date().getFullYear() + 1
+      ) {
+        setError("El año de fabricación no es válido.");
+        return;
+      }
     }
 
     setGuardando(true);
@@ -162,7 +243,15 @@ export default function VehiculosPage() {
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ placa, registro }),
+          body: JSON.stringify({
+            placa,
+            registro,
+            anio_fabricacion: anioFabricacion ? Number(anioFabricacion) : null,
+            modelo: modelo || null,
+            marca: marca || null,
+            color: color || null,
+            vigencia_matricula: vigenciaMatricula || null,
+          }),
         }
       );
 
@@ -245,6 +334,19 @@ export default function VehiculosPage() {
       month: "2-digit",
       year: "numeric",
     }).format(new Date(fecha));
+
+  if (verificandoAcceso) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-teal-600 border-t-transparent" />
+          <p className="text-sm font-medium text-slate-500">
+            Verificando permisos...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
@@ -377,18 +479,19 @@ export default function VehiculosPage() {
                 type="text"
                 value={busqueda}
                 onChange={(e) => setBusqueda(e.target.value)}
-                placeholder="Buscar por placa o registro..."
+                placeholder="Buscar por placa, marca, modelo..."
                 className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
               />
             </div>
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[650px] text-left text-sm">
+            <table className="w-full min-w-[850px] text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="px-5 py-4 font-semibold">Vehículo</th>
                   <th className="px-5 py-4 font-semibold">Registro</th>
+                  <th className="px-5 py-4 font-semibold">Vigencia matrícula</th>
                   <th className="px-5 py-4 font-semibold">Fecha de registro</th>
                   <th className="px-5 py-4 font-semibold">Estado</th>
                   <th className="px-5 py-4 text-right font-semibold">
@@ -400,7 +503,7 @@ export default function VehiculosPage() {
               <tbody className="divide-y divide-slate-100">
                 {cargando ? (
                   <tr>
-                    <td colSpan={5} className="px-5 py-12 text-center">
+                    <td colSpan={6} className="px-5 py-12 text-center">
                       <Loader2
                         size={24}
                         className="mx-auto animate-spin text-teal-700"
@@ -412,7 +515,7 @@ export default function VehiculosPage() {
                   </tr>
                 ) : vehiculosFiltrados.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-5 py-12 text-center">
+                    <td colSpan={6} className="px-5 py-12 text-center">
                       <CarFront
                         size={30}
                         className="mx-auto text-slate-300"
@@ -443,7 +546,14 @@ export default function VehiculosPage() {
                               {vehiculo.placa}
                             </p>
                             <p className="text-xs text-slate-500">
-                              Vehículo institucional
+                              {[vehiculo.marca, vehiculo.modelo]
+                                .filter(Boolean)
+                                .join(" ") || "Sin marca ni modelo"}
+                            </p>
+                            <p className="text-xs text-slate-400">
+                              {[vehiculo.anio_fabricacion, vehiculo.color]
+                                .filter(Boolean)
+                                .join(" · ") || "Sin detalles adicionales"}
                             </p>
                           </div>
                         </div>
@@ -451,6 +561,16 @@ export default function VehiculosPage() {
 
                       <td className="px-5 py-4 font-medium text-slate-700">
                         {vehiculo.registro}
+                      </td>
+
+                      <td className="px-5 py-4">
+                        {vehiculo.vigencia_matricula ? (
+                          <span className="font-medium text-slate-700">
+                            {formatoFecha(vehiculo.vigencia_matricula)}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">No registrada</span>
+                        )}
                       </td>
 
                       <td className="px-5 py-4 text-slate-600">
@@ -619,6 +739,102 @@ export default function VehiculosPage() {
                       className="w-full rounded-lg border border-slate-300 py-3 pl-10 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
                     />
                   </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-slate-700">
+                      Año de fabricación
+                    </label>
+                    <input
+                      type="number"
+                      min="1900"
+                      max={new Date().getFullYear() + 1}
+                      value={formulario.anio_fabricacion}
+                      onChange={(e) =>
+                        setFormulario((prev) => ({
+                          ...prev,
+                          anio_fabricacion: e.target.value,
+                        }))
+                      }
+                      placeholder="Ej. 2022"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-3 text-sm outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-slate-700">
+                      Marca
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={formulario.marca}
+                      onChange={(e) =>
+                        setFormulario((prev) => ({
+                          ...prev,
+                          marca: e.target.value,
+                        }))
+                      }
+                      placeholder="Ej. Toyota"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-3 text-sm outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-slate-700">
+                      Modelo
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={formulario.modelo}
+                      onChange={(e) =>
+                        setFormulario((prev) => ({
+                          ...prev,
+                          modelo: e.target.value,
+                        }))
+                      }
+                      placeholder="Ej. Hilux"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-3 text-sm outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-slate-700">
+                      Color
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={formulario.color}
+                      onChange={(e) =>
+                        setFormulario((prev) => ({
+                          ...prev,
+                          color: e.target.value,
+                        }))
+                      }
+                      placeholder="Ej. Blanco"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-3 text-sm outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-slate-700">
+                    Vigencia de matrícula
+                  </label>
+                  <input
+                    type="date"
+                    value={formulario.vigencia_matricula}
+                    onChange={(e) =>
+                      setFormulario((prev) => ({
+                        ...prev,
+                        vigencia_matricula: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-3 text-sm outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+                  />
                 </div>
               </div>
 

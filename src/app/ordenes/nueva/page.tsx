@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { createClient } from "@/lib/supabase/client";
 import {
   ArrowLeft,
   ClipboardList,
@@ -28,14 +29,23 @@ type Vehiculo = {
   activo: boolean;
 };
 
+type Ruta = {
+  id: string;
+  nombre: string;
+  kilometros: number;
+  activo: boolean;
+};
+
 const UNIDAD_PREDETERMINADA =
   "DIRECCION DE TRANSPORTE Y OBRAS PUBLICAS ZONAL 7";
 
 export default function NuevaOrdenPage() {
   const router = useRouter();
+  const [verificandoAcceso, setVerificandoAcceso] = useState(true);
 
   const [conductores, setConductores] = useState<Conductor[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
+  const [rutas, setRutas] = useState<Ruta[]>([]);
   const [cargandoCatalogos, setCargandoCatalogos] = useState(true);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState("");
@@ -46,11 +56,65 @@ export default function NuevaOrdenPage() {
   const [conductorId, setConductorId] = useState("");
   const [vehiculoId, setVehiculoId] = useState("");
   const [horaSalida, setHoraSalida] = useState("");
+  const [horaLlegada, setHoraLlegada] = useState("");
   const [kilometrajeSalida, setKilometrajeSalida] = useState("");
-  const [destino, setDestino] = useState("");
+  const [rutaId, setRutaId] = useState("");
   const [observaciones, setObservaciones] = useState("");
 
   useEffect(() => {
+    async function verificarAcceso() {
+      const supabase = createClient();
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        router.replace("/login");
+        return;
+      }
+
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("rol, activo")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (profileError || !profile || !profile.activo) {
+        await supabase.auth.signOut();
+        router.replace("/login");
+        return;
+      }
+
+      if (
+        profile.rol !== "administrador" &&
+        profile.rol !== "operador"
+      ) {
+        router.replace("/");
+        return;
+      }
+
+      setVerificandoAcceso(false);
+    }
+
+    void verificarAcceso();
+  }, [router]);
+
+  const rutaSeleccionada = rutas.find(
+    (item) => item.id === rutaId
+  );
+
+  const kilometrajeLlegadaCalculado =
+    rutaSeleccionada && kilometrajeSalida !== ""
+      ? Number(kilometrajeSalida) + Number(rutaSeleccionada.kilometros)
+      : null;
+
+  useEffect(() => {
+    if (verificandoAcceso) {
+      return;
+    }
+
     const hoy = new Date();
     const fechaLocal = new Date(
       hoy.getTime() - hoy.getTimezoneOffset() * 60000
@@ -65,11 +129,15 @@ export default function NuevaOrdenPage() {
         setCargandoCatalogos(true);
         setError("");
 
-        const [respuestaConductores, respuestaVehiculos] =
-          await Promise.all([
-            fetch("/api/conductores", { cache: "no-store" }),
-            fetch("/api/vehiculos", { cache: "no-store" }),
-          ]);
+        const [
+          respuestaConductores,
+          respuestaVehiculos,
+          respuestaRutas,
+        ] = await Promise.all([
+          fetch("/api/conductores", { cache: "no-store" }),
+          fetch("/api/vehiculos", { cache: "no-store" }),
+          fetch("/api/rutas", { cache: "no-store" }),
+        ]);
 
         if (!respuestaConductores.ok) {
           throw new Error("No se pudieron cargar los conductores.");
@@ -79,8 +147,13 @@ export default function NuevaOrdenPage() {
           throw new Error("No se pudieron cargar los vehículos.");
         }
 
+        if (!respuestaRutas.ok) {
+          throw new Error("No se pudieron cargar las rutas.");
+        }
+
         const datosConductores = await respuestaConductores.json();
         const datosVehiculos = await respuestaVehiculos.json();
+        const datosRutas = await respuestaRutas.json();
 
         const listaConductores: Conductor[] =
           datosConductores.conductores ?? [];
@@ -98,6 +171,7 @@ export default function NuevaOrdenPage() {
 
         setConductores(conductoresActivos);
         setVehiculos(vehiculosActivos);
+        setRutas(datosRutas.rutas ?? []);
       } catch (err) {
         setError(
           err instanceof Error
@@ -110,7 +184,7 @@ export default function NuevaOrdenPage() {
     }
 
     cargarCatalogos();
-  }, []);
+  }, [verificandoAcceso]);
 
   async function manejarEnvio(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -120,8 +194,9 @@ export default function NuevaOrdenPage() {
       !conductorId ||
       !vehiculoId ||
       !horaSalida ||
-      kilometrajeSalida === "" ||
-      !destino.trim()
+      !horaLlegada ||
+      !kilometrajeSalida ||
+      !rutaId
     ) {
       setError("Completa todos los campos obligatorios.");
       return;
@@ -148,10 +223,11 @@ export default function NuevaOrdenPage() {
           conductor_id: conductorId,
           vehiculo_id: vehiculoId,
           hora_salida: horaSalida,
-          kilometraje_salida: kilometraje,
-          destino: destino.trim(),
-          observaciones: observaciones.trim() || null,
-          unidad_administrativa: unidadAdministrativa.trim(),
+          hora_llegada: horaLlegada,
+          kilometraje_salida: Number(kilometrajeSalida),
+          ruta_id: rutaId,
+          observaciones,
+          unidad_administrativa: unidadAdministrativa,
         }),
       });
 
@@ -174,6 +250,19 @@ export default function NuevaOrdenPage() {
     } finally {
       setGuardando(false);
     }
+  }
+
+  if (verificandoAcceso) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-teal-600 border-t-transparent" />
+          <p className="text-sm font-medium text-slate-500">
+            Verificando permisos...
+          </p>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -203,7 +292,7 @@ export default function NuevaOrdenPage() {
           </div>
 
           <span className="w-fit rounded-full bg-amber-100 px-4 py-2 text-sm font-semibold text-amber-700">
-            Nueva · Borrador
+            Nueva · Pendiente de aprobación
           </span>
         </div>
 
@@ -361,6 +450,19 @@ export default function NuevaOrdenPage() {
 
                 <div>
                   <label className="mb-2 block text-sm font-medium text-slate-700">
+                    Hora de llegada *
+                  </label>
+                  <input
+                    type="time"
+                    value={horaLlegada}
+                    onChange={(e) => setHoraLlegada(e.target.value)}
+                    required
+                    className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-800 placeholder:text-slate-400 outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-slate-700">
                     Kilometraje de salida *
                   </label>
                   <input
@@ -377,19 +479,53 @@ export default function NuevaOrdenPage() {
                   />
                 </div>
 
-                <div className="md:col-span-2">
-                  <label className="mb-2 block text-sm font-medium text-slate-700">
-                    Destino *
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-gray-700">
+                    Kilometraje de llegada (calculado)
                   </label>
+
                   <input
                     type="text"
-                    value={destino}
-                    onChange={(e) => setDestino(e.target.value)}
-                    required
-                    maxLength={500}
-                    placeholder="Escribe el destino de la movilización"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-800 placeholder:text-slate-400 outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+                    value={
+                      kilometrajeLlegadaCalculado !== null
+                        ? kilometrajeLlegadaCalculado.toFixed(2)
+                        : ""
+                    }
+                    readOnly
+                    placeholder="Se calcula al ingresar el kilometraje y seleccionar la ruta"
+                    className="w-full rounded-lg border border-gray-200 bg-gray-100 px-3 py-2.5 text-sm text-gray-600 outline-none"
                   />
+
+                  <p className="mt-1 text-xs text-gray-500">
+                    Se calcula sumando el kilometraje de salida y los kilómetros totales de la ruta.
+                  </p>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label
+                    htmlFor="ruta"
+                    className="mb-2 block text-sm font-medium text-gray-700"
+                  >
+                    Ruta <span className="text-red-500">*</span>
+                  </label>
+
+                  <select
+                    id="ruta"
+                    value={rutaId}
+                    onChange={(e) => setRutaId(e.target.value)}
+                    required
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                  >
+                    <option value="">Selecciona una ruta</option>
+
+                    {rutas
+                      .filter((ruta) => ruta.activo)
+                      .map((ruta) => (
+                        <option key={ruta.id} value={ruta.id}>
+                          {ruta.nombre} — {ruta.kilometros} km
+                        </option>
+                      ))}
+                  </select>
                 </div>
 
                 <div className="md:col-span-2">
@@ -434,7 +570,7 @@ export default function NuevaOrdenPage() {
                 ) : (
                   <>
                     <Save size={18} />
-                    Guardar como borrador
+                    Crear orden
                   </>
                 )}
               </button>

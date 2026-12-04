@@ -1,11 +1,36 @@
-
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 
+const textoOpcional = (max: number) =>
+  z.string().trim().max(max).nullish().transform((value) => value || null);
+
+const anioSchema = z.preprocess(
+  (value) => value === "" || value === null || value === undefined
+    ? null
+    : Number(value),
+  z.number()
+    .int()
+    .min(1900)
+    .max(new Date().getFullYear() + 1)
+    .nullable()
+);
+
+const fechaSchema = z.preprocess(
+  (value) => value === "" || value === undefined ? null : value,
+  z.string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha no válida.")
+    .nullable()
+);
+
 const editarSchema = z.object({
   placa: z.string().trim().min(3).max(15),
   registro: z.string().trim().min(1).max(20),
+  anio_fabricacion: anioSchema,
+  modelo: textoOpcional(60),
+  marca: textoOpcional(60),
+  color: textoOpcional(40),
+  vigencia_matricula: fechaSchema,
 }).strict();
 
 const estadoSchema = z.object({
@@ -74,9 +99,7 @@ export async function PATCH(
   try {
     const { id } = await params;
 
-    const uuidSchema = z.string().uuid();
-
-    if (!uuidSchema.safeParse(id).success) {
+    if (!z.string().uuid().safeParse(id).success) {
       return NextResponse.json(
         { error: "El identificador del vehículo no es válido." },
         { status: 400 }
@@ -85,6 +108,7 @@ export async function PATCH(
 
     const body = await request.json();
 
+    // Cambio de estado
     const validacionEstado = estadoSchema.safeParse(body);
 
     if (validacionEstado.success) {
@@ -105,6 +129,7 @@ export async function PATCH(
       });
     }
 
+    // Edición de datos del vehículo
     const validacionEdicion = editarSchema.safeParse(body);
 
     if (!validacionEdicion.success) {
@@ -114,12 +139,25 @@ export async function PATCH(
       );
     }
 
-    const { placa, registro } = validacionEdicion.data;
+    const {
+      placa,
+      registro,
+      anio_fabricacion,
+      modelo,
+      marca,
+      color,
+      vigencia_matricula,
+    } = validacionEdicion.data;
 
     const { error } = await supabase.rpc("actualizar_vehiculo", {
       p_id: id,
       p_placa: placa,
       p_registro: registro,
+      p_anio_fabricacion: anio_fabricacion,
+      p_modelo: modelo,
+      p_marca: marca,
+      p_color: color,
+      p_vigencia_matricula: vigencia_matricula,
     });
 
     if (error) {

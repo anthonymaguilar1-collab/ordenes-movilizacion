@@ -20,11 +20,7 @@ const editarOrdenSchema = z.object({
   hora_salida: horaSchema,
   hora_llegada: horaSchema.nullable().optional(),
   kilometraje_salida: z.coerce.number().finite().min(0),
-  kilometraje_llegada: z.preprocess(
-    (valor) => valor === "" || valor === undefined ? null : valor,
-    z.coerce.number().finite().min(0).nullable()
-  ),
-  destino: z.string().trim().min(1).max(500),
+  ruta_id: z.string().uuid("Selecciona una ruta válida."),
   observaciones: z.string().max(2000).nullable().optional(),
   unidad_administrativa: z.string().trim().min(1).max(200),
 }).strict();
@@ -275,8 +271,7 @@ export async function PATCH(
         p_hora_salida: datos.hora_salida,
         p_hora_llegada: datos.hora_llegada ?? null,
         p_kilometraje_salida: datos.kilometraje_salida,
-        p_kilometraje_llegada: datos.kilometraje_llegada,
-        p_destino: datos.destino,
+        p_ruta_id: datos.ruta_id,
         p_observaciones: datos.observaciones ?? null,
         p_unidad_administrativa: datos.unidad_administrativa,
       });

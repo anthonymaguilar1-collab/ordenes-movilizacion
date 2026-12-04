@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Plus,
   Search,
@@ -12,11 +13,9 @@ import {
   CheckCircle2,
   Clock3,
   XCircle,
-  Ban,
   Loader2,
   FileText,
   CarFront,
-  UserRound,
   CalendarDays,
   MapPin,
 } from "lucide-react";
@@ -58,7 +57,7 @@ type Orden = {
   updated_at: string;
 };
 
-type Rol = "administrador" | "operador" | "aprobador";
+type Rol = "administrador" | "operador";
 
 const estados: {
   valor: EstadoOrden | "todas";
@@ -104,6 +103,7 @@ const aparienciaEstado: Record<
 };
 
 export default function OrdenesPage() {
+  const router = useRouter();
   const [ordenes, setOrdenes] = useState<Orden[]>([]);
   const [rol, setRol] = useState<Rol | null>(null);
   const [usuarioId, setUsuarioId] = useState<string | null>(null);
@@ -124,15 +124,18 @@ export default function OrdenesPage() {
     try {
       const supabase = createClient();
 
+      // Verificar sesión
       const {
         data: { user },
         error: authError,
       } = await supabase.auth.getUser();
 
       if (authError || !user) {
-        throw new Error("No se pudo verificar la sesión del usuario.");
+        router.replace("/login");
+        return;
       }
 
+      // Verificar perfil
       const { data: perfil, error: perfilError } = await supabase
         .from("profiles")
         .select("rol, activo")
@@ -140,12 +143,21 @@ export default function OrdenesPage() {
         .maybeSingle();
 
       if (perfilError || !perfil || !perfil.activo) {
-        throw new Error("No se pudo consultar el perfil del usuario.");
+        await supabase.auth.signOut();
+        router.replace("/login");
+        return;
+      }
+
+      // Validar roles autorizados
+      if (perfil.rol !== "administrador" && perfil.rol !== "operador") {
+        router.replace("/");
+        return;
       }
 
       setUsuarioId(user.id);
       setRol(perfil.rol as Rol);
 
+      // Consultar órdenes
       const respuesta = await fetch("/api/ordenes", {
         cache: "no-store",
       });
@@ -168,7 +180,7 @@ export default function OrdenesPage() {
     } finally {
       setCargando(false);
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     void cargarOrdenes();
@@ -246,17 +258,23 @@ export default function OrdenesPage() {
   }
 
   function puedeEditar(orden: Orden) {
-    if (
-      orden.estado !== "borrador" &&
-      orden.estado !== "rechazada"
-    ) {
-      return false;
+    // El administrador puede editar borradores,
+    // órdenes pendientes y órdenes rechazadas.
+    if (rol === "administrador") {
+      return (
+        orden.estado === "borrador" ||
+        orden.estado === "pendiente" ||
+        orden.estado === "rechazada"
+      );
     }
 
-    if (rol === "administrador") return true;
-
+    // El operador solamente puede editar sus propias
+    // órdenes en estado borrador o rechazado.
     if (rol === "operador") {
-      return orden.creado_por === usuarioId;
+      return (
+        orden.creado_por === usuarioId &&
+        (orden.estado === "borrador" || orden.estado === "rechazada")
+      );
     }
 
     return false;
@@ -269,7 +287,6 @@ export default function OrdenesPage() {
   return (
     <div className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
       <div className="mx-auto max-w-7xl space-y-6">
-
         {/* ENCABEZADO */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -329,7 +346,6 @@ export default function OrdenesPage() {
 
         {/* ESTADÍSTICAS */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between">
               <p className="text-sm font-medium text-slate-500">
@@ -389,7 +405,6 @@ export default function OrdenesPage() {
 
         {/* LISTADO */}
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-
           <div className="flex flex-col gap-4 border-b border-slate-200 p-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <h2 className="font-semibold text-slate-900">
@@ -593,7 +608,6 @@ export default function OrdenesPage() {
                         {/* ACCIONES */}
                         <td className="px-5 py-4">
                           <div className="flex items-center justify-end gap-2">
-
                             <Link
                               href={`/ordenes/${orden.id}`}
                               title="Ver detalle de la orden"
@@ -618,7 +632,6 @@ export default function OrdenesPage() {
                                 <Pencil size={17} />
                               </span>
                             )}
-
                           </div>
                         </td>
                       </tr>
@@ -637,9 +650,7 @@ export default function OrdenesPage() {
             <span>
               {rol === "operador"
                 ? "Visualizas únicamente tus órdenes."
-                : rol === "aprobador"
-                  ? "Visualizas todas las órdenes institucionales."
-                  : "Tienes acceso administrativo a las órdenes."}
+                : "Tienes acceso administrativo a las órdenes."}
             </span>
           </div>
         </div>

@@ -1,9 +1,9 @@
-
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
 import {
   ArrowLeft,
   UserPlus,
@@ -21,6 +21,7 @@ type Rol = "administrador" | "operador" | "aprobador";
 
 export default function NuevoUsuarioPage() {
   const router = useRouter();
+  const [verificandoAcceso, setVerificandoAcceso] = useState(true);
 
   const [nombre, setNombre] = useState("");
   const [email, setEmail] = useState("");
@@ -31,6 +32,43 @@ export default function NuevoUsuarioPage() {
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState("");
   const [exito, setExito] = useState("");
+
+  useEffect(() => {
+    async function verificarAcceso() {
+      const supabase = createClient();
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        router.replace("/login");
+        return;
+      }
+
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("rol, activo")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (profileError || !profile || !profile.activo) {
+        await supabase.auth.signOut();
+        router.replace("/login");
+        return;
+      }
+
+      if (profile.rol !== "administrador") {
+        router.replace("/");
+        return;
+      }
+
+      setVerificandoAcceso(false);
+    }
+
+    void verificarAcceso();
+  }, [router]);
 
   const crearUsuario = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -111,6 +149,19 @@ export default function NuevoUsuarioPage() {
       setCargando(false);
     }
   };
+
+  if (verificandoAcceso) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-teal-600 border-t-transparent" />
+          <p className="text-sm font-medium text-slate-500">
+            Verificando permisos...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-slate-50 p-6 md:p-8">

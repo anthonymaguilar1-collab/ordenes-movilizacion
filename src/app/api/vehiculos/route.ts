@@ -1,12 +1,37 @@
-
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 
+const textoOpcional = (max: number) =>
+  z.string().trim().max(max).nullish().transform((value) => value || null);
+
+const anioSchema = z.preprocess(
+  (value) => value === "" || value === null || value === undefined
+    ? null
+    : Number(value),
+  z.number()
+    .int()
+    .min(1900)
+    .max(new Date().getFullYear() + 1)
+    .nullable()
+);
+
+const fechaSchema = z.preprocess(
+  (value) => value === "" || value === undefined ? null : value,
+  z.string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha no válida.")
+    .nullable()
+);
+
 const vehiculoSchema = z.object({
   placa: z.string().trim().min(3).max(15),
   registro: z.string().trim().min(1).max(20),
-});
+  anio_fabricacion: anioSchema,
+  modelo: textoOpcional(60),
+  marca: textoOpcional(60),
+  color: textoOpcional(40),
+  vigencia_matricula: fechaSchema,
+}).strict();
 
 async function verificarAdministrador() {
   const supabase = await createClient();
@@ -74,7 +99,19 @@ export async function GET() {
 
   const { data, error } = await supabase
     .from("vehiculos")
-    .select("id, placa, registro, activo, created_at, updated_at")
+    .select(`
+      id,
+      placa,
+      registro,
+      anio_fabricacion,
+      modelo,
+      marca,
+      color,
+      vigencia_matricula,
+      activo,
+      created_at,
+      updated_at
+    `)
     .order("placa", { ascending: true });
 
   if (error) {
@@ -109,11 +146,24 @@ export async function POST(request: Request) {
       );
     }
 
-    const { placa, registro } = validacion.data;
+    const {
+      placa,
+      registro,
+      anio_fabricacion,
+      modelo,
+      marca,
+      color,
+      vigencia_matricula,
+    } = validacion.data;
 
     const { error } = await supabase.rpc("crear_vehiculo", {
       p_placa: placa,
       p_registro: registro,
+      p_anio_fabricacion: anio_fabricacion,
+      p_modelo: modelo,
+      p_marca: marca,
+      p_color: color,
+      p_vigencia_matricula: vigencia_matricula,
     });
 
     if (error) {

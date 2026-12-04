@@ -16,15 +16,15 @@ const crearOrdenSchema = z
       /^([01]\d|2[0-3]):[0-5]\d$/,
       "La hora de salida no es válida."
     ),
+    hora_llegada: z.string().regex(
+      /^([01]\d|2[0-3]):[0-5]\d$/,
+      "La hora de llegada no es válida."
+    ),
     kilometraje_salida: z.coerce
       .number()
       .finite()
       .min(0, "El kilometraje no puede ser negativo."),
-    destino: z
-      .string()
-      .trim()
-      .min(1, "El destino es obligatorio.")
-      .max(500, "El destino es demasiado largo."),
+    ruta_id: z.string().uuid("Selecciona una ruta válida."),
     observaciones: z
       .string()
       .max(2000, "Las observaciones son demasiado largas.")
@@ -98,13 +98,13 @@ async function verificarUsuario(
 
 // =====================================================
 // GET: CONSULTAR ÓRDENES
-// ADMINISTRADOR, OPERADOR Y APROBADOR
+// ADMINISTRADOR Y OPERADOR
 // =====================================================
 
 export async function GET() {
   try {
     const { supabase, error } = await verificarUsuario(
-      ["administrador", "operador", "aprobador"],
+      ["administrador", "operador"],
       "No tienes permisos para consultar órdenes."
     );
 
@@ -131,6 +131,9 @@ export async function GET() {
         kilometraje_salida,
         kilometraje_llegada,
         destino,
+        ruta_id,
+        nombre_ruta,
+        kilometros_ruta,
         observaciones,
         estado,
         creado_por,
@@ -210,8 +213,9 @@ export async function POST(request: Request) {
         p_conductor_id: datos.conductor_id,
         p_vehiculo_id: datos.vehiculo_id,
         p_hora_salida: datos.hora_salida,
+        p_hora_llegada: datos.hora_llegada,
         p_kilometraje_salida: datos.kilometraje_salida,
-        p_destino: datos.destino,
+        p_ruta_id: datos.ruta_id,
         p_observaciones: datos.observaciones ?? null,
         p_unidad_administrativa: datos.unidad_administrativa,
       }
@@ -221,14 +225,17 @@ export async function POST(request: Request) {
       console.error("Error al crear orden:", rpcError);
 
       return NextResponse.json(
-        { error: "No se pudo crear la orden. Verifica los datos e inténtalo nuevamente." },
+        {
+          error:
+            "No se pudo crear la orden. Verifica los datos e inténtalo nuevamente.",
+        },
         { status: 400 }
       );
     }
 
     return NextResponse.json(
       {
-        mensaje: "Orden creada correctamente.",
+        mensaje: "Orden creada y enviada para revisión correctamente.",
         id: ordenId,
       },
       { status: 201 }

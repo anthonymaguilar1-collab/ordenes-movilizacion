@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useState } from "react";
@@ -9,35 +10,46 @@ import {
   FileText,
   Users,
   CarFront,
-  ClipboardCheck,
-  ChartNoAxesCombined,
-  Settings,
-  Bell,
-  Search,
+  Map,
+  UserCog,
   Plus,
   ArrowUpRight,
   Clock3,
   CheckCircle2,
   XCircle,
-  Menu,
-  CalendarDays,
-  ChevronDown,
   Truck,
   LogOut,
+  ClipboardList,
+  RefreshCw,
 } from "lucide-react";
 
-const menuItems = [
+type Rol = "administrador" | "operador";
+
+type Orden = {
+  id: string;
+  numero_orden: number | string;
+  fecha: string;
+  nombre_conductor: string | null;
+  placa_vehiculo: string | null;
+  destino: string | null;
+  nombre_ruta?: string | null;
+  estado: string;
+};
+
+const menuBase = [
   {
     label: "Panel principal",
     icon: LayoutDashboard,
     href: "/",
-    active: true,
   },
   {
     label: "Órdenes",
     icon: FileText,
     href: "/ordenes",
   },
+];
+
+const menuAdministrador = [
   {
     label: "Conductores",
     icon: Users,
@@ -49,119 +61,90 @@ const menuItems = [
     href: "/vehiculos",
   },
   {
-    label: "Aprobaciones",
-    icon: ClipboardCheck,
-    href: "/aprobaciones",
+    label: "Rutas",
+    icon: Map,
+    href: "/rutas",
   },
   {
-    label: "Reportes",
-    icon: ChartNoAxesCombined,
-    href: "/reportes",
-  },
-];
-
-const orders = [
-  {
-    number: "OM-00125",
-    driver: "Carlos Mendoza",
-    vehicle: "ABC-1234",
-    destination: "Loja - Zamora",
-    date: "01/12/2026",
-    status: "Aprobada",
-  },
-  {
-    number: "OM-00124",
-    driver: "José Ramírez",
-    vehicle: "GBA-4521",
-    destination: "Machala - Pasaje",
-    date: "01/12/2026",
-    status: "Pendiente",
-  },
-  {
-    number: "OM-00123",
-    driver: "Luis González",
-    vehicle: "OBA-7823",
-    destination: "Loja - Catamayo",
-    date: "30/11/2026",
-    status: "Rechazada",
-  },
-  {
-    number: "OM-00122",
-    driver: "Pedro Sánchez",
-    vehicle: "LBA-3210",
-    destination: "Loja - Cuenca",
-    date: "30/11/2026",
-    status: "Aprobada",
-  },
-];
-
-const stats = [
-  {
-    title: "Órdenes registradas",
-    value: "125",
-    description: "Total de órdenes",
-    icon: FileText,
-    color: "bg-teal-50 text-teal-700",
-  },
-  {
-    title: "Pendientes",
-    value: "08",
-    description: "Esperando aprobación",
-    icon: Clock3,
-    color: "bg-amber-50 text-amber-700",
-  },
-  {
-    title: "Aprobadas",
-    value: "104",
-    description: "Órdenes autorizadas",
-    icon: CheckCircle2,
-    color: "bg-emerald-50 text-emerald-700",
-  },
-  {
-    title: "Rechazadas",
-    value: "13",
-    description: "Requieren revisión",
-    icon: XCircle,
-    color: "bg-red-50 text-red-700",
+    label: "Usuarios",
+    icon: UserCog,
+    href: "/usuarios",
   },
 ];
 
 function StatusBadge({ status }: { status: string }) {
-  const styles: Record<string, string> = {
-    Aprobada: "bg-emerald-50 text-emerald-700",
-    Pendiente: "bg-amber-50 text-amber-700",
-    Rechazada: "bg-red-50 text-red-700",
+  const estados: Record<string, { label: string; style: string }> = {
+    borrador: {
+      label: "Borrador",
+      style: "bg-slate-100 text-slate-700",
+    },
+    pendiente: {
+      label: "Pendiente",
+      style: "bg-amber-50 text-amber-700",
+    },
+    aprobada: {
+      label: "Aprobada",
+      style: "bg-emerald-50 text-emerald-700",
+    },
+    rechazada: {
+      label: "Rechazada",
+      style: "bg-red-50 text-red-700",
+    },
+    anulada: {
+      label: "Anulada",
+      style: "bg-gray-100 text-gray-600",
+    },
+  };
+
+  const estado = estados[status] ?? {
+    label: status || "Sin estado",
+    style: "bg-gray-100 text-gray-700",
   };
 
   return (
     <span
-      className={`rounded-full px-3 py-1 text-xs font-semibold ${
-        styles[status] || "bg-gray-100 text-gray-700"
-      }`}
+      className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ${estado.style}`}
     >
-      {status}
+      {estado.label}
     </span>
   );
+}
+
+function formatearFecha(fecha: string) {
+  if (!fecha) return "—";
+
+  const [year, month, day] = fecha.split("-");
+
+  if (!year || !month || !day) return fecha;
+
+  return `${day}/${month}/${year}`;
 }
 
 export default function Home() {
   const router = useRouter();
 
   const [nombre, setNombre] = useState("Usuario");
-  const [rol, setRol] = useState("");
+  const [rol, setRol] = useState<Rol | null>(null);
+  const [ordenes, setOrdenes] = useState<Orden[]>([]);
   const [loadingUser, setLoadingUser] = useState(true);
+  const [loadingOrders, setLoadingOrders] = useState(true);
+  const [errorOrdenes, setErrorOrdenes] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
 
-  useEffect(() => {
-    async function cargarPerfil() {
-      const supabase = createClient();
+  
+useEffect(() => {
+  async function cargarPanel() {
+    const supabase = createClient();
+    let redirigiendo = false;
 
+    try {
       const {
         data: { user },
         error: authError,
       } = await supabase.auth.getUser();
 
       if (authError || !user) {
+        redirigiendo = true;
         router.replace("/login");
         return;
       }
@@ -174,17 +157,57 @@ export default function Home() {
 
       if (error || !profile || !profile.activo) {
         await supabase.auth.signOut();
+        redirigiendo = true;
+        router.replace("/login");
+        return;
+      }
+
+      if (
+        profile.rol !== "administrador" &&
+        profile.rol !== "operador"
+      ) {
+        await supabase.auth.signOut();
+        redirigiendo = true;
         router.replace("/login");
         return;
       }
 
       setNombre(profile.nombre || "Usuario");
-      setRol(profile.rol || "");
-      setLoadingUser(false);
-    }
+      setRol(profile.rol as Rol);
 
-    cargarPerfil();
-  }, [router]);
+      const response = await fetch("/api/ordenes", {
+        method: "GET",
+        cache: "no-store",
+      });
+
+      const resultado = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          resultado.error || "No fue posible cargar las órdenes."
+        );
+      }
+
+      setOrdenes(resultado.data ?? []);
+    } catch (error) {
+      console.error("Error cargando el panel:", error);
+
+      setErrorOrdenes(
+        error instanceof Error
+          ? error.message
+          : "Ocurrió un error al cargar el panel."
+      );
+    } finally {
+      if (!redirigiendo) {
+        setLoadingOrders(false);
+        setLoadingUser(false);
+      }
+    }
+  }
+
+  void cargarPanel();
+}, [router]);
+
 
   async function cerrarSesion() {
     setLoggingOut(true);
@@ -202,21 +225,68 @@ export default function Home() {
     router.refresh();
   }
 
+  const menuItems =
+    rol === "administrador"
+      ? [...menuBase, ...menuAdministrador]
+      : menuBase;
+
+  const estadisticas = [
+    {
+      title: "Órdenes registradas",
+      value: ordenes.length,
+      description: "Total de órdenes disponibles",
+      icon: ClipboardList,
+      color: "bg-teal-50 text-teal-700",
+    },
+    {
+      title: "Pendientes",
+      value: ordenes.filter((orden) => orden.estado === "pendiente").length,
+      description: "Órdenes pendientes",
+      icon: Clock3,
+      color: "bg-amber-50 text-amber-700",
+    },
+    {
+      title: "Aprobadas",
+      value: ordenes.filter((orden) => orden.estado === "aprobada").length,
+      description: "Órdenes aprobadas",
+      icon: CheckCircle2,
+      color: "bg-emerald-50 text-emerald-700",
+    },
+    {
+      title: "Rechazadas",
+      value: ordenes.filter((orden) => orden.estado === "rechazada").length,
+      description: "Órdenes rechazadas",
+      icon: XCircle,
+      color: "bg-red-50 text-red-700",
+    },
+  ];
+
+  const ordenesRecientes = ordenes.slice(0, 6);
+
+  if (loadingUser) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-teal-600 border-t-transparent" />
+          <p className="text-sm font-medium text-slate-500">
+            Cargando sistema...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50">
-
-      {/* SIDEBAR */}
+      {/* NAVEGACIÓN LATERAL */}
       <aside className="fixed inset-y-0 left-0 z-20 hidden w-64 flex-col bg-[#142D3B] text-white lg:flex">
-
         <div className="flex h-20 items-center gap-3 border-b border-white/10 px-6">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-500">
             <Truck size={23} />
           </div>
 
           <div>
-            <h1 className="text-sm font-bold">
-              MOVILIZACIÓN
-            </h1>
+            <h1 className="text-sm font-bold">MOVILIZACIÓN</h1>
             <p className="text-xs text-slate-400">
               Sistema institucional
             </p>
@@ -231,13 +301,14 @@ export default function Home() {
           <nav className="space-y-2">
             {menuItems.map((item) => {
               const Icon = item.icon;
+              const activo = item.href === "/";
 
               return (
                 <Link
-                  key={item.label}
+                  key={item.href}
                   href={item.href}
                   className={`flex items-center gap-3 rounded-lg px-4 py-3 text-sm transition ${
-                    item.active
+                    activo
                       ? "bg-teal-600 text-white"
                       : "text-slate-300 hover:bg-white/10 hover:text-white"
                   }`}
@@ -251,16 +322,8 @@ export default function Home() {
         </div>
 
         <div className="mt-auto border-t border-white/10 p-5">
-          <Link
-            href="/configuracion"
-            className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm text-slate-300 hover:bg-white/10"
-          >
-            <Settings size={19} />
-            Configuración
-          </Link>
-
-          <div className="mt-5 flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-teal-700 font-bold">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-teal-700 font-bold">
               {nombre.charAt(0).toUpperCase()}
             </div>
 
@@ -274,43 +337,24 @@ export default function Home() {
 
       {/* CONTENIDO PRINCIPAL */}
       <main className="min-h-screen lg:ml-64">
-
-        {/* HEADER */}
-        <header className="sticky top-0 z-10 flex h-20 items-center justify-between border-b border-slate-200 bg-white px-5 md:px-8">
-
-          <div className="flex items-center gap-3">
-            <button
-              className="rounded-lg p-2 text-slate-600 lg:hidden"
-              aria-label="Abrir menú"
-            >
-              <Menu size={23} />
-            </button>
-
-            <div>
-              <h2 className="text-lg font-bold text-slate-800">
-                Panel principal
-              </h2>
-              <p className="hidden text-xs text-slate-500 sm:block">
-                Gestión de órdenes de movilización
-              </p>
-            </div>
+        {/* ENCABEZADO */}
+        <header className="sticky top-0 z-10 flex min-h-20 items-center justify-between gap-4 border-b border-slate-200 bg-white px-5 py-4 md:px-8">
+          <div>
+            <h2 className="text-lg font-bold text-slate-800">
+              Panel principal
+            </h2>
+            <p className="hidden text-xs text-slate-500 sm:block">
+              Gestión de órdenes de movilización
+            </p>
           </div>
 
           <div className="flex items-center gap-3">
-            <button
-              aria-label="Buscar"
-              className="hidden rounded-lg border border-slate-200 p-2.5 text-slate-500 hover:bg-slate-50 sm:block"
-            >
-              <Search size={19} />
-            </button>
-
-            <button
-              aria-label="Notificaciones"
-              className="relative rounded-lg border border-slate-200 p-2.5 text-slate-500"
-            >
-              <Bell size={19} />
-              <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-red-500" />
-            </button>
+            <div className="hidden text-right sm:block">
+              <p className="text-sm font-semibold text-slate-700">
+                {nombre}
+              </p>
+              <p className="text-xs capitalize text-slate-400">{rol}</p>
+            </div>
 
             <button
               onClick={cerrarSesion}
@@ -322,42 +366,61 @@ export default function Home() {
                 {loggingOut ? "Saliendo..." : "Salir"}
               </span>
             </button>
-
-            <div className="hidden h-9 w-px bg-slate-200 sm:block" />
-
-            <div className="hidden items-center gap-2 text-sm font-medium text-slate-700 sm:flex">
-              {nombre}
-              <ChevronDown size={16} />
-            </div>
           </div>
         </header>
 
-        {/* DASHBOARD */}
-        <div className="space-y-8 p-5 md:p-8">
+        {/* NAVEGACIÓN MÓVIL */}
+        <nav className="flex gap-2 overflow-x-auto border-b border-slate-200 bg-white px-5 py-3 lg:hidden">
+          {menuItems.map((item) => {
+            const Icon = item.icon;
 
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium ${
+                  item.href === "/"
+                    ? "bg-teal-50 text-teal-700"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <Icon size={16} />
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+
+        {/* PANEL */}
+        <div className="space-y-8 p-5 md:p-8">
           {/* BIENVENIDA */}
           <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div>
               <h3 className="text-2xl font-bold text-slate-800">
                 Bienvenido al sistema
               </h3>
+
               <p className="mt-1 text-sm text-slate-500">
-                Aquí puedes administrar y supervisar las órdenes de movilización.
+                {rol === "administrador"
+                  ? "Administra las órdenes y los recursos institucionales."
+                  : "Consulta y gestiona tus órdenes de movilización."}
               </p>
             </div>
 
-            <Link
-              href="/ordenes/nueva"
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-teal-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-700"
-            >
-              <Plus size={18} />
-              Nueva orden
-            </Link>
+            {(rol === "administrador" || rol === "operador") && (
+  <Link
+    href="/ordenes/nueva"
+    className="inline-flex items-center justify-center gap-2 rounded-lg bg-teal-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-700"
+  >
+    <Plus size={18} />
+    Nueva orden
+  </Link>
+)}
           </section>
 
-          {/* ESTADÍSTICAS */}
+          {/* ESTADÍSTICAS REALES */}
           <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {stats.map((stat) => {
+            {estadisticas.map((stat) => {
               const Icon = stat.icon;
 
               return (
@@ -365,7 +428,7 @@ export default function Home() {
                   key={stat.title}
                   className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3">
                     <p className="text-sm font-medium text-slate-500">
                       {stat.title}
                     </p>
@@ -376,7 +439,7 @@ export default function Home() {
                   </div>
 
                   <h4 className="mt-5 text-3xl font-bold text-slate-800">
-                    {stat.value}
+                    {loadingOrders ? "—" : stat.value}
                   </h4>
 
                   <p className="mt-1 text-xs text-slate-400">
@@ -387,105 +450,54 @@ export default function Home() {
             })}
           </section>
 
-          {/* RESUMEN */}
-          <section className="grid gap-5 xl:grid-cols-3">
-
-            <div className="rounded-xl border border-slate-200 bg-white p-6 xl:col-span-2">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="font-bold text-slate-800">
-                    Resumen de actividad
-                  </h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Distribución de las órdenes registradas
-                  </p>
-                </div>
-
-                <CalendarDays size={21} className="text-slate-400" />
+          {/* ACCESOS ADMINISTRATIVOS */}
+          {rol === "administrador" && (
+            <section>
+              <div className="mb-4">
+                <h3 className="font-bold text-slate-800">
+                  Administración
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Accesos a los módulos de gestión del sistema
+                </p>
               </div>
 
-              <div className="mt-8 flex flex-wrap items-center justify-center gap-8">
-                <div className="relative flex h-40 w-40 items-center justify-center rounded-full"
-                  style={{
-                    background:
-                      "conic-gradient(#0d9488 0% 83.2%, #f59e0b 83.2% 89.6%, #ef4444 89.6% 100%)",
-                  }}
-                >
-                  <div className="flex h-28 w-28 flex-col items-center justify-center rounded-full bg-white">
-                    <span className="text-3xl font-bold text-slate-800">
-                      125
-                    </span>
-                    <span className="text-xs text-slate-400">
-                      Total órdenes
-                    </span>
-                  </div>
-                </div>
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                {menuAdministrador.map((item) => {
+                  const Icon = item.icon;
 
-                <div className="space-y-4">
-                  <div className="flex items-center gap-3">
-                    <span className="h-3 w-3 rounded-full bg-teal-600" />
-                    <div>
-                      <p className="text-sm font-semibold text-slate-700">
-                        Aprobadas
-                      </p>
-                      <p className="text-xs text-slate-400">104 órdenes</p>
-                    </div>
-                  </div>
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className="flex items-center gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-teal-300 hover:shadow-md"
+                    >
+                      <div className="rounded-lg bg-teal-50 p-3 text-teal-700">
+                        <Icon size={22} />
+                      </div>
 
-                  <div className="flex items-center gap-3">
-                    <span className="h-3 w-3 rounded-full bg-amber-500" />
-                    <div>
-                      <p className="text-sm font-semibold text-slate-700">
-                        Pendientes
-                      </p>
-                      <p className="text-xs text-slate-400">8 órdenes</p>
-                    </div>
-                  </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-slate-800">
+                          {item.label}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-400">
+                          Administrar módulo
+                        </p>
+                      </div>
 
-                  <div className="flex items-center gap-3">
-                    <span className="h-3 w-3 rounded-full bg-red-500" />
-                    <div>
-                      <p className="text-sm font-semibold text-slate-700">
-                        Rechazadas
-                      </p>
-                      <p className="text-xs text-slate-400">13 órdenes</p>
-                    </div>
-                  </div>
-                </div>
+                      <ArrowUpRight
+                        size={17}
+                        className="shrink-0 text-slate-400"
+                      />
+                    </Link>
+                  );
+                })}
               </div>
-            </div>
+            </section>
+          )}
 
-            {/* ACCESO A APROBACIONES */}
-            <div className="rounded-xl bg-[#142D3B] p-6 text-white">
-              <div className="flex items-center justify-between">
-                <div className="rounded-lg bg-white/10 p-3">
-                  <ClipboardCheck size={23} />
-                </div>
-
-                <span className="rounded-full bg-amber-400/20 px-3 py-1 text-xs font-semibold text-amber-300">
-                  Requieren atención
-                </span>
-              </div>
-
-              <h3 className="mt-7 text-4xl font-bold">08</h3>
-
-              <p className="mt-2 text-sm text-slate-300">
-                Órdenes pendientes de aprobación
-              </p>
-
-              <Link
-                href="/aprobaciones"
-                className="mt-7 flex items-center justify-between rounded-lg bg-teal-600 px-4 py-3 text-sm font-semibold hover:bg-teal-500"
-              >
-                Revisar solicitudes
-                <ArrowUpRight size={18} />
-              </Link>
-            </div>
-          </section>
-
-          {/* TABLA DE ORDENES */}
+          {/* ÓRDENES RECIENTES */}
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-
             <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center">
               <div>
                 <h3 className="font-bold text-slate-800">
@@ -505,53 +517,92 @@ export default function Home() {
               </Link>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="px-5 py-4">N.º Orden</th>
-                    <th className="px-5 py-4">Conductor</th>
-                    <th className="px-5 py-4">Vehículo</th>
-                    <th className="px-5 py-4">Destino</th>
-                    <th className="px-5 py-4">Fecha</th>
-                    <th className="px-5 py-4">Estado</th>
-                  </tr>
-                </thead>
+            {errorOrdenes ? (
+              <div className="flex flex-col items-center gap-3 px-5 py-10 text-center">
+                <p className="text-sm text-red-600">{errorOrdenes}</p>
 
-                <tbody className="divide-y divide-slate-100">
-                  {orders.map((order) => (
-                    <tr
-                      key={order.number}
-                      className="transition hover:bg-slate-50"
-                    >
-                      <td className="whitespace-nowrap px-5 py-4 font-semibold text-teal-700">
-                        {order.number}
-                      </td>
-
-                      <td className="whitespace-nowrap px-5 py-4 font-medium text-slate-700">
-                        {order.driver}
-                      </td>
-
-                      <td className="whitespace-nowrap px-5 py-4 text-slate-600">
-                        {order.vehicle}
-                      </td>
-
-                      <td className="whitespace-nowrap px-5 py-4 text-slate-600">
-                        {order.destination}
-                      </td>
-
-                      <td className="whitespace-nowrap px-5 py-4 text-slate-500">
-                        {order.date}
-                      </td>
-
-                      <td className="whitespace-nowrap px-5 py-4">
-                        <StatusBadge status={order.status} />
-                      </td>
+                <button
+                  onClick={() => window.location.reload()}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  <RefreshCw size={16} />
+                  Volver a cargar
+                </button>
+              </div>
+            ) : loadingOrders ? (
+              <div className="flex items-center justify-center gap-3 px-5 py-12 text-sm text-slate-500">
+                <div className="h-5 w-5 animate-spin rounded-full border-2 border-teal-600 border-t-transparent" />
+                Cargando órdenes...
+              </div>
+            ) : ordenesRecientes.length === 0 ? (
+              <div className="flex flex-col items-center px-5 py-12 text-center">
+                <FileText size={32} className="text-slate-300" />
+                <p className="mt-3 text-sm font-semibold text-slate-700">
+                  No hay órdenes registradas
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Cuando se registren órdenes aparecerán aquí.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-5 py-4">N.º Orden</th>
+                      <th className="px-5 py-4">Conductor</th>
+                      <th className="px-5 py-4">Vehículo</th>
+                      <th className="px-5 py-4">Destino</th>
+                      <th className="px-5 py-4">Fecha</th>
+                      <th className="px-5 py-4">Estado</th>
+                      <th className="px-5 py-4">Detalle</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+
+                  <tbody className="divide-y divide-slate-100">
+                    {ordenesRecientes.map((orden) => (
+                      <tr
+                        key={orden.id}
+                        className="transition hover:bg-slate-50"
+                      >
+                        <td className="whitespace-nowrap px-5 py-4 font-semibold text-teal-700">
+                          {orden.numero_orden}
+                        </td>
+
+                        <td className="whitespace-nowrap px-5 py-4 font-medium text-slate-700">
+                          {orden.nombre_conductor || "—"}
+                        </td>
+
+                        <td className="whitespace-nowrap px-5 py-4 text-slate-600">
+                          {orden.placa_vehiculo || "—"}
+                        </td>
+
+                        <td className="whitespace-nowrap px-5 py-4 text-slate-600">
+                          {orden.destino || orden.nombre_ruta || "—"}
+                        </td>
+
+                        <td className="whitespace-nowrap px-5 py-4 text-slate-500">
+                          {formatearFecha(orden.fecha)}
+                        </td>
+
+                        <td className="whitespace-nowrap px-5 py-4">
+                          <StatusBadge status={orden.estado} />
+                        </td>
+
+                        <td className="whitespace-nowrap px-5 py-4">
+                          <Link
+                            href={`/ordenes/${orden.id}`}
+                            className="font-semibold text-teal-700 hover:text-teal-900"
+                          >
+                            Ver orden
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
 
           <footer className="pb-3 text-center text-xs text-slate-400">

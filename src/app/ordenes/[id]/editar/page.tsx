@@ -29,6 +29,13 @@ type Vehiculo = {
   activo: boolean;
 };
 
+type Ruta = {
+  id: string;
+  nombre: string;
+  kilometros: number;
+  activo: boolean;
+};
+
 type Orden = {
   id: string;
   numero_orden: number;
@@ -46,7 +53,10 @@ type Orden = {
   kilometraje_salida: number;
   kilometraje_llegada: number | null;
   destino: string;
-    observaciones: string | null;
+  ruta_id: string | null;
+  nombre_ruta: string | null;
+  kilometros_ruta: number | null;
+  observaciones: string | null;
   estado: string;
   creado_por: string;
   motivo_rechazo: string | null;
@@ -60,6 +70,7 @@ function EditarOrdenContenido() {
   const [orden, setOrden] = useState<Orden | null>(null);
   const [conductores, setConductores] = useState<Conductor[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
+  const [rutas, setRutas] = useState<Ruta[]>([]);
 
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState(false);
@@ -70,12 +81,20 @@ function EditarOrdenContenido() {
   const [unidadAdministrativa, setUnidadAdministrativa] = useState("");
   const [conductorId, setConductorId] = useState("");
   const [vehiculoId, setVehiculoId] = useState("");
+  const [rutaId, setRutaId] = useState("");
   const [horaSalida, setHoraSalida] = useState("");
   const [horaLlegada, setHoraLlegada] = useState("");
   const [kilometrajeSalida, setKilometrajeSalida] = useState("");
-  const [kilometrajeLlegada, setKilometrajeLlegada] = useState("");
-  const [destino, setDestino] = useState("");
   const [observaciones, setObservaciones] = useState("");
+
+  const rutaSeleccionada = rutas.find(
+    (item) => item.id === rutaId
+  );
+
+  const kilometrajeLlegadaCalculado =
+    rutaSeleccionada && kilometrajeSalida !== ""
+      ? Number(kilometrajeSalida) + Number(rutaSeleccionada.kilometros)
+      : null;
 
   useEffect(() => {
     async function cargarDatos() {
@@ -91,7 +110,8 @@ function EditarOrdenContenido() {
         } = await supabase.auth.getUser();
 
         if (authError || !user) {
-          throw new Error("Debes iniciar sesión.");
+          router.replace("/login");
+          return;
         }
 
         const { data: perfil, error: perfilError } = await supabase
@@ -101,26 +121,34 @@ function EditarOrdenContenido() {
           .maybeSingle();
 
         if (perfilError || !perfil || !perfil.activo) {
-          throw new Error("No se pudo verificar tu perfil.");
+          await supabase.auth.signOut();
+          router.replace("/login");
+          return;
         }
-
-        setRol(perfil.rol);
 
         if (
           perfil.rol !== "administrador" &&
           perfil.rol !== "operador"
         ) {
-          throw new Error("No tienes permisos para editar órdenes.");
+          router.replace("/");
+          return;
         }
+
+        setRol(perfil.rol);
 
         const [
           respuestaOrdenes,
           respuestaConductores,
           respuestaVehiculos,
+          respuestaRutas,
         ] = await Promise.all([
           fetch("/api/ordenes", { cache: "no-store" }),
           fetch("/api/conductores", { cache: "no-store" }),
           fetch("/api/vehiculos", { cache: "no-store" }),
+          supabase
+            .from("rutas")
+            .select("id, nombre, kilometros, activo")
+            .order("nombre", { ascending: true }),
         ]);
 
         if (!respuestaOrdenes.ok) {
@@ -135,9 +163,14 @@ function EditarOrdenContenido() {
           throw new Error("No se pudieron cargar los vehículos.");
         }
 
+        if (respuestaRutas.error) {
+          throw new Error("No se pudieron cargar las rutas.");
+        }
+
         const datosOrdenes = await respuestaOrdenes.json();
         const datosConductores = await respuestaConductores.json();
         const datosVehiculos = await respuestaVehiculos.json();
+        const datosRutas: Ruta[] = respuestaRutas.data ?? [];
 
         const ordenEncontrada: Orden | undefined =
           (datosOrdenes.data ?? []).find(
@@ -150,13 +183,33 @@ function EditarOrdenContenido() {
           );
         }
 
-        if (
-          ordenEncontrada.estado !== "borrador" &&
-          ordenEncontrada.estado !== "rechazada"
-        ) {
-          throw new Error(
-            "Esta orden no se puede editar porque su estado no lo permite."
-          );
+        if (perfil.rol === "operador") {
+          if (ordenEncontrada.creado_por !== user.id) {
+            throw new Error(
+              "No tienes permiso para editar una orden creada por otro usuario."
+            );
+          }
+
+          if (
+            ordenEncontrada.estado !== "borrador" &&
+            ordenEncontrada.estado !== "rechazada"
+          ) {
+            throw new Error(
+              "Solo puedes editar tus órdenes en estado borrador o rechazado."
+            );
+          }
+        }
+
+        if (perfil.rol === "administrador") {
+          if (
+            ordenEncontrada.estado !== "borrador" &&
+            ordenEncontrada.estado !== "pendiente" &&
+            ordenEncontrada.estado !== "rechazada"
+          ) {
+            throw new Error(
+              "Esta orden no se puede editar porque su estado no lo permite."
+            );
+          }
         }
 
         setOrden(ordenEncontrada);
@@ -169,6 +222,7 @@ function EditarOrdenContenido() {
 
         setConductores(listaConductores);
         setVehiculos(listaVehiculos);
+        setRutas(datosRutas);
 
         setFecha(ordenEncontrada.fecha);
         setUnidadAdministrativa(
@@ -185,12 +239,7 @@ function EditarOrdenContenido() {
         setKilometrajeSalida(
           String(ordenEncontrada.kilometraje_salida)
         );
-        setKilometrajeLlegada(
-          ordenEncontrada.kilometraje_llegada === null
-            ? ""
-            : String(ordenEncontrada.kilometraje_llegada)
-        );
-        setDestino(ordenEncontrada.destino);
+        setRutaId(ordenEncontrada.ruta_id ?? "");
         setObservaciones(ordenEncontrada.observaciones ?? "");
       } catch (err) {
         setError(
@@ -204,7 +253,7 @@ function EditarOrdenContenido() {
     }
 
     cargarDatos();
-  }, [ordenId]);
+  }, [ordenId, router]);
 
   async function manejarEnvio(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -215,30 +264,16 @@ function EditarOrdenContenido() {
       !vehiculoId ||
       !horaSalida ||
       kilometrajeSalida === "" ||
-      !destino.trim()
+      !rutaId
     ) {
       setError("Completa todos los campos obligatorios.");
       return;
     }
 
     const kmSalida = Number(kilometrajeSalida);
-    const kmLlegada =
-      kilometrajeLlegada.trim() === ""
-        ? null
-        : Number(kilometrajeLlegada);
 
     if (!Number.isFinite(kmSalida) || kmSalida < 0) {
       setError("El kilometraje de salida no es válido.");
-      return;
-    }
-
-    if (
-      kmLlegada !== null &&
-      (!Number.isFinite(kmLlegada) || kmLlegada < kmSalida)
-    ) {
-      setError(
-        "El kilometraje de llegada debe ser mayor o igual al de salida."
-      );
       return;
     }
 
@@ -259,8 +294,7 @@ function EditarOrdenContenido() {
           hora_salida: horaSalida,
           hora_llegada: horaLlegada || null,
           kilometraje_salida: kmSalida,
-          kilometraje_llegada: kmLlegada,
-          destino: destino.trim(),
+          ruta_id: rutaId,
           observaciones: observaciones.trim() || null,
           unidad_administrativa: unidadAdministrativa.trim(),
         }),
@@ -355,7 +389,11 @@ function EditarOrdenContenido() {
           </div>
 
           <span className="w-fit rounded-full bg-amber-100 px-4 py-2 text-sm font-semibold text-amber-700">
-            {orden?.estado === "rechazada" ? "Rechazada" : "Borrador"}
+            {orden?.estado === "rechazada"
+              ? "Rechazada"
+              : orden?.estado === "pendiente"
+                ? "Pendiente"
+                : "Borrador"}
           </span>
         </div>
 
@@ -561,32 +599,54 @@ function EditarOrdenContenido() {
 
               <div>
                 <label className="mb-2 block text-sm font-medium text-slate-700">
-                  Kilometraje de llegada
+                  Ruta / Destino *
                 </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={kilometrajeLlegada}
-                  onChange={(e) =>
-                    setKilometrajeLlegada(e.target.value)
-                  }
+
+                <select
+                  value={rutaId}
+                  onChange={(e) => setRutaId(e.target.value)}
+                  required
                   className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
-                />
+                >
+                  <option value="">Selecciona una ruta</option>
+
+                  {rutas
+                    .filter((item) => item.activo || item.id === rutaId)
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.nombre} — {Number(item.kilometros).toFixed(2)} km
+                        {!item.activo ? " — Inactiva" : ""}
+                      </option>
+                    ))}
+                </select>
+
+                {rutas.length === 0 && (
+                  <p className="mt-2 text-xs text-amber-700">
+                    No hay rutas registradas disponibles.
+                  </p>
+                )}
               </div>
 
-              <div className="md:col-span-2">
+              <div>
                 <label className="mb-2 block text-sm font-medium text-slate-700">
-                  Destino *
+                  Kilometraje de llegada (calculado)
                 </label>
+
                 <input
                   type="text"
-                  value={destino}
-                  onChange={(e) => setDestino(e.target.value)}
-                  required
-                  maxLength={500}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+                  value={
+                    kilometrajeLlegadaCalculado !== null
+                      ? kilometrajeLlegadaCalculado.toFixed(2)
+                      : ""
+                  }
+                  readOnly
+                  placeholder="Se calcula automáticamente"
+                  className="w-full rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm text-slate-700 outline-none"
                 />
+
+                <p className="mt-2 text-xs text-slate-500">
+                  Se calcula sumando los kilómetros de la ruta al kilometraje de salida.
+                </p>
               </div>
 
               <div className="md:col-span-2">
